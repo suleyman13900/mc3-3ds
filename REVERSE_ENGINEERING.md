@@ -84,38 +84,34 @@ The extracted `USRDIR` includes:
 | `.at3` | 115 | 153,330,172 |
 | `.prx` | 6 | 49,808 |
 
-`pspasset.dat` starts with ASCII `Dave` and is about 1.10 GB. Its first 16
-bytes are `44 61 76 65 81 35 00 00 00 60 03 00 00 58 02 00`; the non-magic
-fields have not been interpreted. No directory layout, file record structure,
-compression, or encryption properties have been established yet, so the
-header alone is insufficient to safely extract assets. `.pmf` and `.at3`
-extensions indicate PSP media formats, but conversion and in-game use have
-not been tested.
+`pspasset.dat` is a 1.10 GB `Dave` archive. Its header contains 13,697 entries,
+an aligned entry-block size of `0x36000`, and a filename-block size of
+`0x25800`. The 16-byte table begins at `0x800` and stores filename offset,
+payload offset, uncompressed size, and stored size. Names are 6-bit delta
+encoded; when the two sizes differ, the payload is raw-DEFLATE compressed.
+`tools/decode_dave_archive.py` decoded all 13,697 filenames and selectively
+extracted original files to a local working directory without modifying the
+source archive. Its field interpretation and compression handling agree with
+the independent [Edness DAVE/Dave reader](https://github.com/EdnessP/scripts/blob/main/midnight-club/dave.py).
 
-An additional read-only probe found candidate 16-byte records beginning at
-offset `0x800`. The first header word is 13,697; scanning that many candidate
-records ends at `0x36010`, close to the header's `0x36000` value. In all 13,697
-sampled records, the second 32-bit word is within the archive; treating the
-third word as a length keeps 13,694 ranges in bounds. These are structural
-correlations, not confirmed field definitions.
+The decoded names establish that the previously ambiguous rows 13630, 13632,
+13647, and 13663 are vehicle archives: `vp_belair_57.dat`, `vp_charger_69.dat`,
+`vp_elcamino_70.dat`, and `vp_impala_64.dat`. Root row 13696 is
+`vp_z28_81.dat`, a 1,165,312-byte nested `Dave` archive at offset
+`0x1B54B000`, with 125 entries. Its nested record 33 is a 197,680-byte vehicle
+resource containing `vp_z28_81`, part/hierarchy names, 135 `.mesh` labels, and
+shader/material references. This identifies original vehicle data but does
+not decode and render the complete model.
 
-The final candidate record starts at `0x36000`; its second word points to
-offset `0x1B54B000`, where another `Dave` header is present. That nested header
-contains `125`, `0x800`, and `0x1800`; the parent record's candidate range is
-`0x11C800` bytes. All 125 candidate nested records fit within this subcontainer.
-A bounds-checked tool copied their equal-size payloads (no decompression) to a
-temporary research directory, without modifying the source dump. Of those
-payloads, 123 share the first four bytes `80 06 03 0A`, and two begin
-`80 1F 0D 0A`. Their actual asset types and header meanings remain unknown.
-This only supports a raw copy of this one nested subcontainer; it is not a
-general Dave extractor. Further string scanning identified nested record 33
-(197,680 bytes) as a high-confidence original vehicle-resource candidate: it
-contains internal ID `vp_z28_81`, extensive vehicle-part/hierarchy names,
-`.mesh` names, and shader/material references. This is a meaningful asset
-identification, but not a decoded model. Its geometry format and any associated
-texture payloads are not yet understood. Several sampled payloads do not start
-with a common zlib header; compression/encryption in the root archive remains
-unknown.
+The corrected archive listing also resolves the world-asset search: it found
+462 entries under `city/` and 129 under `resources/city/` (127 `.psppck`, one
+`.pspppf`, and one `.pspppmap`). Each of San Diego, Atlanta, and Detroit has
+city graph, occlusion, visibility, reflector, trash, lighting, and texture
+assets. `city/sd/sd.graph` is a 551,783-byte text file with extent headers,
+graph metadata, and a 2,293-entry vertex array. The expanded
+`resources/city/sd_dawn_clear.psppck` is 7,965,616 bytes and its 0x80-byte
+header declares 67 records; this is a concrete original city package, though
+its object/pointer tables and drawable geometry are still undecoded.
 
 ## Port feasibility implications
 
@@ -146,3 +142,7 @@ unknown.
 4. Classify sample asset payloads and test decoders on PC.
 5. Revisit static recompilation versus clean-room native implementation with
    concrete findings, then profile the starter build on Old 3DS hardware.
+
+## City graph validation
+
+`tools/inspect_city_graph.py` read the extracted San Diego `sd.graph`: all 2,293 vertices, 35 four-value normals and 2,166 connections match their declared counts. Every connection's vertex IDs and graph-node ID are in range. The 2,166 records reduce to 1,080 undirected vertex pairs and reference 1,131 distinct graph nodes. This establishes a valid original navigation graph; it does not supply or verify rendered road triangles.

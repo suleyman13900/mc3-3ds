@@ -7,3 +7,7 @@ __pycache__/
 *.smdh
 *.3ds
 *.map
+/romfs/*.mc3m
+/model.shbin
+/model.shbin.o
+/model_shbin.h

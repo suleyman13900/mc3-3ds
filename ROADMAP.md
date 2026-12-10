@@ -5,10 +5,10 @@
 | Verify ISO tree and inspect PSP executable | INVESTIGATING | Hash comparison, import/NID map and documented control-flow samples |
 | Establish native 3DS build | TESTED | Reproducible `.3dsx`/CIA build; actual console launch still unverified |
 | Prototype vehicle dynamics | IN DEVELOPMENT | Host assertions pass; no measured hardware performance yet |
-| Understand general Dave archive format | INVESTIGATING | Validated table semantics, recursive boundaries and known codec |
-| Identify and convert one original asset | INVESTIGATING | One vehicle-resource candidate identified by embedded ID, hierarchy and mesh/material references; still needs geometry parsing and independent validation |
-| Native renderer and camera | NOT STARTED | Original asset visibly rendered on Old 3DS |
-| World, traffic, opponents and race loop | NOT STARTED | Controllable race on actual console |
+| Understand general Dave archive format | TESTED | Decoded all root names; verified entry/name blocks, nested archives, raw-DEFLATE payloads and bounded selective extraction |
+| Identify and convert one original asset | IN DEVELOPMENT | Named vehicle model and individual `.mesh.psppck` children identified; geometry semantics and rendering still need validation |
+| Native renderer and camera | IN DEVELOPMENT | Combined graph-surface and vehicle-candidate scene visibly rendered on Old 3DS |
+| World, traffic, opponents and race loop | IN DEVELOPMENT | Original city geometry, collisions, opponents and a functioning race verified on actual console |
 | Audio, UI, progression and saves | NOT STARTED | Subsystem-specific tests plus console integration |
 | Old 3DS optimization | NOT STARTED | Measured frame time/memory on original hardware |
 

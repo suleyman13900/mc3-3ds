@@ -1,37 +1,41 @@
-# Next task
+﻿# Next task
 
-## Highest-priority implementation action
+## Current checkpoint
 
-Decode the first renderable mesh from the extracted `vp_z28_81` resource, then integrate that mesh into a Citro3D follow-camera driving scene. Do not generate a release CIA until original content is actually loaded by the runtime.
+- The first bounded geometry candidate is decoded and wired through an experimental runtime path. The same record count/layout was cross-checked in a second vehicle resource (`vp_z28_69`), but neither is yet a semantically validated mesh or playable scene.
+- `tools/convert_dave_mesh.py` finds aligned `0x40/-5/CD` records with four finite position triples and emits position-only `MC3M` quads. It found 30 candidate quads in the 197,680-byte `vp_z28_81` resource.
+- `source/model_asset.c` loads `MC3M` with count, section, bounds, and index checks into linear/GPU buffers. `source/main.c` has a Citro3D player draw path, follow camera, and prototype controls.
+- The generated `romfs/vp_z28_81.mc3m` and current 3DSX are local build outputs. They lack UVs, textures, material assignments, node transforms, world geometry, collisions, and race logic.
+- The candidate address bias (`0x0A0D1FB0`) was checked across both extracted vehicles: in each, the same 21 of 30 `0x40/-5/CD` records are referenced by aligned words resolving to their headers, plus one reference to an `0x80/-5` payload. Seven referenced groups share the same ordered count/ID sequence (`4/0x14`, `3/0x13`, `3/0x15`, `3/0x10`, `3/0x11`, `5/0x0E`, `5/0x0F`) and target block indices (`2,6,8,11,14,18,23`). Their semantics and `.mesh` assignments remain unknown; nine blocks are unreferenced under this scan, and `0x80`/`0xA0` records still need decoding.
+- `tools/decode_dave_archive.py` now decodes all 13,697 compressed root filenames and selectively extracts entries with raw-DEFLATE decoding and path/bounds checks. This revealed original city assets: `city/sd/sd.graph` and 127 `resources/city/*.psppck` packages, including `sd_dawn_clear.psppck`. The graph and one city package are extracted under the local analysis workspace; no copyrighted asset has been added to version control.
+- The extracted `sd.graph` is a readable 551,783-byte text graph. `tools/inspect_city_graph.py` parses all 2,293 vertices, 35 normals and 2,166 connections with no dangling vertex or graph-node references; it confirms navigation data but not rendered road surfaces. The expanded San Diego dawn/clear PCK is 7,965,616 bytes and its +4 header word is `0x43` (67), with field semantics not yet decoded. Neither has been rendered or loaded by the 3DS runtime.
+- Nothing has been run in an emulator or on Old 3DS hardware. Do not call this a playable game.
 
-## Exact current state
+## Highest-priority next action
 
-- Project: `C:\Users\SüleymanYavuz\Documents\Midnight Club 3DS\mc3-3ds`
-- Source archive is local and unchanged.
-- The identified vehicle resource was extracted for analysis to:
-  `C:\Users\SüleymanYavuz\AppData\Local\Temp\opencode\vp_z28_81.source.bin`
-- Extracted bytes: 197,680; SHA-256:
-  `0f2b28967b99835907db4da1ba06850f1397773ba2717e5c1a15a9a865b8179c`
-- Embedded `vp_z28_81` hierarchy includes vehicle components, `.mesh` labels, and shader/material names. No vertex/index decoder exists yet.
-- Existing source files: `source/main.c`, `source/vehicle_physics.c`, `source/vehicle_physics.h`; host assertions are in `tests/test_vehicle_physics.c`.
-- Current source is still the text physics harness. It is not game functionality and must not be presented as a playable build.
+Decode the San Diego `.psppck` root tables and trace their referenced blocks toward drawable world meshes, textures, and transforms. Across all nine full-size time/weather packages, header word 0 maps to file `+0x80`; header `+4` is `67` (meaning unassigned), `+8` is `1`, and `+0x0C` matches file size minus `0x80`. The root at file `+0x80` has count `15` at `+0x08` and a pointer at `+0x0C` to 15 16-byte rows at file `+0x3C10`; the second word of each row points into the file. The `67` value is not yet a decoded 67-record table. The root also has a raw count `6` at file `+0x94` followed by a pointer at `+0x98`; the pointed structure shifts by package variant. These layouts are not semantically decoded. Connect validated `sd.graph` navigation data to world geometry only after object and draw relationships are established. A `vp_z28_81` child `vroot_hood_mhd1...geo.mesh.psppck` (4,528 bytes) was extracted with its 197,680-byte parent model. The child header has a repeated `0x16` word at +4 (meaning unknown) and a 0x1130-byte payload matching file size minus 0x80. Its pointer-like words map coherently into the file under a candidate relocation base. Three differently named mesh children share the wrapper signature/version/payload-size convention but vary in pointer layout. `tools/inspect_psppck.py` reports bounded pointer mappings without assigning field semantics. A section at offset 0x180 in the hood child contains binary data and earlier regions contain 16-bit values, but neither encoding nor draw semantics are confirmed. Four sampled standalone mesh children contain no matching `0x40/-5/CD` quad records, so the 30 candidate quads in the full vehicle model remain unassigned. Compare this child against the parent and additional parts to decode the vertex/index/material records and map hierarchy labels. Integrate the original car and a piece of the original city into one Citro3D runtime scene, add collision and a playable race loop, and verify on emulator and Old 3DS before making any parity, performance, or release claim. Do not package a release CIA until original content is loaded and runtime-tested.
 
-## Last execution checks
+## Last checks
 
-- Host physics assertions passed previously.
-- `make`, `make cia`, and CIA-to-NCSD conversion passed previously; none means the game ran.
-- Current asset-specific extraction script was tested, then removed because it hardcoded a single vehicle. The existing bounded generic archive tools remain.
-- No emulator or Old 3DS hardware runtime test has been performed.
-- Source dataset was reverified at `...\MC3\PSP_GAME`: 197 files, 1,615,087,013 total bytes. Full manifest is `ASSET_INVENTORY.csv`.
-- `BOOT.BIN` SHA-256 `041E96E5442EB7022479D0C294AB21D8BC537FA185C5FDD1A3656FF9F01046BA`; ELF32 LE MIPS, 61 sections. It is the directly inspectable game-code candidate.
-- `EBOOT.BIN` SHA-256 `1C2F430B5F5BAEA7DABD56E5499A1BE2D577667259FB374E80CBD707B70BDD6C`; `~PSP` container with no ELF magic in the file. The two files were checked independently.
-- `PARAM.SFO` verifies title `Midnight Club 3: Dub Edition`, disc ID `ULUS10021`, disc version `2.02`, system version `2.60`.
-- Full `pspasset.dat` stream read succeeded to EOF: 1,104,855,040 bytes; SHA-256 `e997fb5529ff84ebdb7166bfbf65f3c014c1517013155f996b66b2d4e2b1c1e0`. Candidate root table has 13,697 readable rows; three candidate ranges fall out of bounds, so this alone does not prove file-format completeness.
+- Prior host physics assertions and two candidate-converter unit tests pass; no test suite was rerun during the taxi conversion.
+- Latest 3DSX build compiled and linked after the player asset path was switched to the local original San Diego taxi assembly. `romfs/player_car.mc3m` is 54,992 bytes (808 triangles from six high-LOD parts); `romfs/sd_city_graph.mc3m` is 142,644 bytes. The 3DSX is 384,268 bytes and has not been run on emulator or hardware.
+- A second vehicle resource (`vp_z28_69`) was extracted from archive root row 13695, record 0 (211,648 bytes; SHA-256 `47ff5b8c8b14156b22c9dc15a1ee213b4d03702b4633118f181d68afd30c38c3`) and converted to the same 30 candidate quads.
+- `vp_z28_81.source.bin`: 197,680 bytes, SHA-256 `0f2b28967b99835907db7166fbf65f3c014c1517013155f996b6b2d1c1e0`.
+- Source archive remains local; all original copyrighted assets stay local and out of version control.
 
-## Resume procedure
+## Additional original vehicle progress
 
-1. Implement a general relocatable-resource reader for the observed model blobs, with strict pointer/range validation.
-2. Trace the `.mesh` object references in `vp_z28_81.source.bin` into their target blocks; determine vertex and index encodings from repeated structures and cross-check at least two meshes.
-3. Emit a runtime model format from decoded original geometry and load it with a Citro3D renderer in the main game.
-4. Integrate vehicle controls/follow camera, then decode original environment geometry and add collisions/checkpoints to the same runtime.
-5. Run host tests and build; no playable claim until original assets, vehicle control, and the 3D environment work together.
+The local DAVE archive also contains plain-text San Diego traffic vehicle assets under `vehicle/va_taxi_s/`. The taxi `.type` references six high-LOD meshes plus a shadow mesh; `.skel` provides four wheel attachment offsets. `tools/convert_text_mesh.py` parses the observed `Pos/Nrm/Cpv/Tex0/Adj/Mtl` schema and strip winding. `tools/convert_text_vehicle.py` assembles shell, sign and wheels into an MC3M candidate. The untextured software preview is recognizable, but materials, UVs, texture pixels, wheel rotation and runtime output are not integrated yet. It remains a taxi-shaped control vehicle, not a full MC3 player-car selection.
+
+## Texture decoding progress
+
+The local taxi body `.tex` uses a verified 14-byte PA8 header, 256-entry BGRA palette, and 8-bit pixel indices. `tools/decode_mc3_tex.py` now converts the supported type-14, single-mip layout to PNG with dimension/payload checks. A software preview shows the taxi livery. Runtime `MC3M` still drops UVs and per-material texture bindings, so the texture is not shown in the 3DS renderer yet; next decode needed is the mesh UV/material batching path, then bind decoded textures in Citro3D and verify in emulator/hardware.
+
+## San Diego PCK structural lead (2026-12-10)
+
+The `sd_dawn_clear.psppck` root record at file offset `0x2B0..0x2C8` repeats the exact MinExtents/MaxExtents from the separately parsed `sd.graph`, confirming shared city coordinates. All nine full-size San Diego weather packages also carry one zlib stream that expands to 2,091,742 bytes, begins `83 80`, and has a 2-byte prefix plus 209,174 ten-byte records. A tentative `<5h` interpretation could be UV plus position fields, but weather variants change many records (81,152 records differ between dawn/clear and dawn/cloudy); layout, scale, topology, material links, and transforms remain unproven. Next, trace the PSP PCK loader and its typed references/draw lists to establish which records feed geometry before converting or rendering them.
+
+## PSP executable lead (2026-12-10)
+
+`BOOT.BIN` `.sdata` has adjacent `psppck` and `pspppf` names paired with code offsets `0x670` and `0x67C`. `.text` at `0x670` jumps to `0x5C8`, which calls `SysMemUserForUser` imports to set up a memory block. The table may be a resource handler/allocation registry, but its consumer and callback semantics are unknown. Trace the table use and loader call chain before assigning the 209,174-record city stream a vertex layout.
+

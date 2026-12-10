@@ -14,7 +14,7 @@ static void run(VehicleState *state, VehicleControls controls, int frames)
 int main(void)
 {
     VehicleState car = {0};
-    VehicleControls controls = {1.0f, 0.0f, 0.0f, 0};
+    VehicleControls controls = {1.0f, 0.0f, 0.0f, 0.0f, 0};
     float initial_z;
     int i;
 
@@ -50,6 +50,15 @@ int main(void)
         vehicle_physics_step(&car, &controls, NAN);
         assert(car.speed == before.speed && car.x == before.x);
     }
+
+    car.speed = 0.0f;
+    controls.throttle = 0.0f;
+    controls.steering = 0.0f;
+    controls.handbrake = 0;
+    controls.brake = 1.0f;
+    controls.reverse = 1.0f;
+    run(&car, controls, 60);
+    assert(car.speed < -1.0f);
 
     puts("vehicle physics tests passed");
     return 0;

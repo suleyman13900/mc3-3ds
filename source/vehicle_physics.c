@@ -25,6 +25,7 @@ void vehicle_physics_step(VehicleState *s, const VehicleControls *input,
     dt = clampf(dt, 0.0f, 0.05f);
     c.throttle = clampf(input->throttle, 0.0f, 1.0f);
     c.brake = clampf(input->brake, 0.0f, 1.0f);
+    c.reverse = clampf(input->reverse, 0.0f, 1.0f);
     c.steering = clampf(input->steering, -1.0f, 1.0f);
     c.handbrake = input->handbrake != 0;
 
@@ -35,11 +36,17 @@ void vehicle_physics_step(VehicleState *s, const VehicleControls *input,
         s->speed += drive * dt;
     }
     if (c.brake > 0.0f) {
-        float decel = c.brake * 15.0f * dt;
-        if (fabsf(s->speed) <= decel)
+        if (s->speed > 0.1f) {
+            float decel = c.brake * 15.0f * dt;
+            s->speed = s->speed <= decel ? 0.0f : s->speed - decel;
+        } else if (c.reverse > 0.0f) {
+            s->speed -= c.reverse * 5.0f * dt;
+        } else if (s->speed < -0.1f) {
+            float decel = c.brake * 12.0f * dt;
+            s->speed = -s->speed <= decel ? 0.0f : s->speed + decel;
+        } else {
             s->speed = 0.0f;
-        else
-            s->speed -= copysignf(decel, s->speed);
+        }
     }
     s->speed = clampf(s->speed, -12.0f, MAX_SPEED);
 

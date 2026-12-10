@@ -2,35 +2,47 @@
 
 Updated: 2026-12-10
 
-## Native vehicle dynamics prototype — IN DEVELOPMENT
+## Native vehicle/runtime path — EARLY EXPERIMENT
 
-- Implemented: bounded fixed-step approximate acceleration, braking, steering/yaw, lateral slip and handbrake response.
-- Implemented: 3DS input/telemetry harness. This is explicitly not gameplay and uses no original assets.
-- Tests: `make test` passed with MSYS2 UCRT64 GCC. Checks acceleration, braking, turning, handbrake slide, long-run bounds, and invalid `dt`.
-- Build: `make` and `make cia` completed after the source change.
-- Hardware status: NOT VERIFIED ON HARDWARE. No Old 3DS frame-time or memory measurements.
-- Outstanding: visual world/camera, collision, extracted vehicle parameters, rendering, race mechanics.
-- Next: pass host tests, build 3DSX/CIA, then validate the harness on hardware if available.
+- Implemented: bounded position-only quad candidate decoder, MC3M serializer/validator, RomFS loader, Citro3D mesh draw path, follow camera, and prototype vehicle controls.
+- The decoder recognizes 30 four-position records in `vp_z28_81`; their association with visible body surfaces and node transforms is not yet proven. This is not a full vehicle model.
+- Host physics assertions and two MC3M conversion tests pass.
+- The 3DSX compiled and packaged the vehicle candidate and converted San Diego graph polygons. It has not been run in an emulator or on hardware.
+- Hardware status: NOT VERIFIED. No emulator run, Old 3DS frame-time, or memory measurements.
+- Outstanding: prove vehicle mesh/hierarchy correspondence; decode city PCK buildings/roads and textures; add collision and race logic; verify the combined scene on emulator and Old 3DS.
+- The `vp_z28_81` nested archive contains 123 named component `.mesh.psppck` resources and two full vehicle `.psppck` records. A 4,528-byte hood mesh package and its 197,680-byte parent model are extracted locally for analysis. Its header has a repeated `0x16` word of unknown meaning and a 0x1130-byte payload matching file size minus 0x80. Three differently named mesh children share the wrapper signature/version/payload-size convention and candidate relocatable pointers, but vary in pointer layout. A bounded structural probe now reports those pointer mappings; vertex/index semantics remain unconfirmed.
+- Next: decode vehicle vertex/index/material semantics and San Diego city PCK geometry, then add collision/checkpoints/opponents and verify actual gameplay.
 
 ## Archive research — INVESTIGATING
 
-- One nested Dave candidate container and 125 bounds-checked raw records were found.
-- Nested record 33 is now identified with high confidence as an original vehicle-resource candidate from `vp_z28_81`, part hierarchy, mesh names and shader/material references.
-- No geometry has been decoded or rendered. No general extractor exists; candidate limitations are in `ASSET_FORMATS.md` and `REVERSE_ENGINEERING.md`.
-- Next: map the candidate's geometry stream and locate its actual vertex/index buffers and referenced textures; validate decoded geometry before conversion.
+- Nested record 33 in one Dave candidate container is identified with high confidence as an original vehicle-resource candidate from `vp_z28_81`, part hierarchy, mesh names, and shader/material references.
+- Thirty aligned `0x40/-5/CD` records contain four finite position triples with a repeated trailing tag. A cautious candidate-quad extractor and position-only interchange format exist.
+- The same 30-record layout was independently found in a second extracted vehicle (`vp_z28_69`, 211,648 bytes); both convert to 30 quads. Four standalone `vp_z28_81` component mesh samples contain no records with this pattern, so the quads remain unassigned within the parent model and are not proven renderable geometry.
+- The layout's mesh references, coordinate transforms, index stream, materials, and textures remain unverified; this is candidate geometry, not a confirmed complete car model.
+- `tools/decode_dave_archive.py` decodes all 13,697 compressed root filenames and selectively extracts entries with raw-DEFLATE and bounds checks. Decoded paths confirm 462 `city/` files and 129 `resources/city/` files, including San Diego, Atlanta, and Detroit graph/navigation data and 127 city `.psppck` packages. The original city is identified, but its package geometry is not yet decoded or rendered.
 
 ## Supplied game tree verification — TESTED
 
 - Independently SHA-256 checked `BOOT.BIN` and `EBOOT.BIN`; `BOOT.BIN` is the directly inspectable MIPS ELF, while `EBOOT.BIN` is a `~PSP` container.
 - `PARAM.SFO` confirms `Midnight Club 3: Dub Edition`, `ULUS10021`, version `2.02`.
 - Recursively inventoried 197 files under `PSP_GAME` into `ASSET_INVENTORY.csv`.
-- Stream-read the full `pspasset.dat` to EOF and computed a SHA-256. Candidate table scan read all 13,697 rows; 3 guessed offset/length ranges are out of bounds, so those fields still need interpretation.
+- Stream-read the full `pspasset.dat` to EOF and computed a SHA-256. The DAVE table interpretation is verified against decoded names and an independent public reader; the prior out-of-bounds scan came from a mistaken field interpretation.
 - These checks confirm the supplied files are readable, but do not validate or run the game.
 
 ## Overall project
 
-**Not playable.** The current target cannot display original MC3 content or run a race. Host physics tests and successful package generation are not gameplay validation.
+**Not playable.** The current build packages candidate vehicle geometry and polygons derived from original San Diego graph nodes, but neither has been runtime-rendered. The city PCK buildings/roads, collision, traffic, and race loop are absent. Packaging is not gameplay validation.
 
 ## Prototype acceptance gate
 
 A build is not a playable prototype until original MC3 assets are visibly used, the player controls a vehicle, and a functioning 3D environment is rendered together. See `ROADMAP.md`.
+
+## New original-vehicle asset path
+
+- Extracted the San Diego traffic taxi from local `pspasset.dat`. Its high-LOD `.type` and `.skel` describe the shell, sign, and four wheels; the plain-text `.mesh` data supplies indexed geometry.
+- Added `tools/convert_text_mesh.py` and `tools/convert_text_vehicle.py` to convert this assembly to the existing position-only MC3M runtime format. The assembled candidate contains 808 triangles from six high-LOD parts, with skeleton offsets applied to the wheels.
+- A software preview shows the recognizable original taxi shell. This is asset inspection, not a 3DS runtime result; textures and full shader/material rendering are not yet integrated.
+
+## Latest native build
+
+The 3DSX now packages the original San Diego taxi high-LOD shell, sign, and four wheels (808 position-only triangles) with the San Diego graph polygons. Build output is 384,268 bytes. This verifies compilation and RomFS packaging only; no emulator or Old 3DS run was performed, and the port is still not playable.

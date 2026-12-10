@@ -5,11 +5,7 @@ Nintendo 3DS family. This project does not run or recompile the PSP executable.
 
 ## Current status
 
-The application now contains an approximate, asset-free vehicle-physics test
-harness with Circle Pad steering, acceleration, braking, and handbrake controls.
-It is **not gameplay**: no original game code or assets are loaded, and there is
-no rendered road, vehicle, race, or opponent. The PSP dump remains in its
-existing directory and is not modified by the build.
+The native runtime now loads an experimental vehicle-geometry candidate and a local MC3M scene asset converted from original San Diego city graph polygons. It offers direct acceleration, braking, steering, and handbrake controls. The vehicle mesh semantics are unverified, and the graph polygons are only a small portion of the city data: there are no decoded city PCK buildings/road surfaces, textures, collision, traffic, opponents, or race loop. The combined 3DSX compiles, but has not been run in an emulator or on an Old 3DS. This is not yet a playable game or a performance/parity claim.
 
 The local dump has been identified as a PSP UMD layout. Its ISO9660 primary
 volume descriptor is at sector 16. The extracted `BOOT.BIN` begins with an
@@ -71,7 +67,7 @@ the SD card and launch it with the homebrew launcher.
    collected; asset formats and actual algorithms remain undecoded.
 5. **Compatibility/recompilation:** feasibility analysis started; no PSP
    compatibility layer or recompilation code exists.
-6. **Native homebrew project:** asset-free approximate driving physics harness in development.
+6. **Native homebrew project:** experimental native driving/runtime path with local vehicle and San Diego graph-derived polygon assets; not runtime verified.
 7. **Old 3DS optimization:** not started; no gameplay renderer exists to profile.
 8. **Build artifacts:** `.3dsx` and test-signed `.cia` generated; neither has
    been run on emulator or hardware.
@@ -89,3 +85,7 @@ are documented with confidence levels; do not assume guessed offsets are correct
 Keep game dumps and extracted copyrighted assets local. Do not commit or
 redistribute them. Any future asset tooling should read from a user-supplied
 path and write only to a separate output directory.
+
+## Current original-asset progress
+
+The prototype now has a conversion path for a local San Diego taxi assembled from original DAVE `.mesh`, `.type` and `.skel` files. Its position geometry can replace the unverified vehicle candidate in the experimental runtime build. This still lacks texture/shader rendering, full city world geometry, collision, traffic AI, race logic, and Old 3DS runtime verification; it is not a playable MC3 port.

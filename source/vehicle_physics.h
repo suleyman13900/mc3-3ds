@@ -12,6 +12,7 @@ typedef struct {
 typedef struct {
     float throttle;    /* [0, 1] */
     float brake;       /* [0, 1] */
+    float reverse;     /* [0, 1], engaged after braking toward a stop */
     float steering;    /* [-1, 1] */
     int handbrake;
 } VehicleControls;
