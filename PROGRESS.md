@@ -2,6 +2,19 @@
 
 Updated: 2026-12-10
 
+## Queue baseline
+
+- Added `notes/QUEUE.md`, `notes/DECISIONS.md`, and `notes/FOR_ME.md` to track
+  the autonomous work queue, exact baseline commands, and Old 3DS-only checks.
+- All five Python tests passed; the C physics test and two Makefile Python
+  tests passed; all 18 Python files passed syntax compilation.
+- Forced a clean experimental 3DSX build with the installed devkitPro
+  toolchain. It packaged the existing local taxi and San Diego graph assets;
+  the build was not run on emulator or hardware.
+- The Makefile test command needs the installed Windows Python path passed as
+  `PYTHON`, because MSYS2 has no `python3` executable. Exact command details
+  are in `notes/DECISIONS.md`.
+
 ## Native vehicle/runtime path — EARLY EXPERIMENT
 
 - Implemented: bounded position-only quad candidate decoder, MC3M serializer/validator, RomFS loader, Citro3D mesh draw path, follow camera, and prototype vehicle controls.

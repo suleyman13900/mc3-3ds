@@ -25,11 +25,20 @@ Keep the eventual deliverables gated on the project goal: a genuinely playable, 
 
 ## Last checks
 
-- Prior host physics assertions and two candidate-converter unit tests pass; no test suite was rerun during the taxi conversion.
+- 2026-12-10 queue baseline: `py -m unittest discover -s tests -p 'test_*.py'` passed all five Python tests; all 18 Python tool/test files compiled with `py_compile`.
+- `make test` passed the host vehicle-physics assertions and both Makefile Python tests when run through MSYS2 Bash with `PYTHON` set to the installed Windows Python executable. Without that override, the target cannot find `python3` in this environment.
+- A forced `make -B` build compiled, linked, and packaged the experimental 3DSX with local `va_taxi_s_assembled.mc3m` and `sd_graph.mc3m`. No emulator or Old 3DS runtime verification was performed. Exact commands and environment are recorded in `notes/DECISIONS.md`.
 - Latest 3DSX build compiled and linked after the player asset path was switched to the local original San Diego taxi assembly. `romfs/player_car.mc3m` is 54,992 bytes (808 triangles from six high-LOD parts); `romfs/sd_city_graph.mc3m` is 142,644 bytes. The 3DSX is 384,268 bytes and has not been run on emulator or hardware.
 - A second vehicle resource (`vp_z28_69`) was extracted from archive root row 13695, record 0 (211,648 bytes; SHA-256 `47ff5b8c8b14156b22c9dc15a1ee213b4d03702b4633118f181d68afd30c38c3`) and converted to the same 30 candidate quads.
 - `vp_z28_81.source.bin`: 197,680 bytes, SHA-256 `0f2b28967b99835907db7166fbf65f3c014c1517013155f996b6b2d1c1e0`.
 - Source archive remains local; all original copyrighted assets stay local and out of version control.
+
+## Active queue
+
+See `notes/QUEUE.md` for current status and `notes/FOR_ME.md` for work that
+requires an Old 3DS. The next step is a read-only survey of the local DAVE
+archive for readable text `.mesh` assets, especially anything associated with
+San Diego roads, before continuing city PSPPCK tracing.
 
 ## Additional original vehicle progress
 

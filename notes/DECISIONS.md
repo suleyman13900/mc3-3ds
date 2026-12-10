@@ -1,0 +1,50 @@
+# Decisions and verification log
+
+## 2026-12-10 — Initial queue and baseline
+
+- Keep the supplied `PSP_GAME` tree read-only. Work from the archive and make
+  any extracted/converted assets only in the existing local analysis workspace.
+  Never add copyrighted game assets to Git.
+- The available devkitPro toolchain is installed under `C:\msys64\opt\devkitpro`.
+  Run Make targets through `C:\msys64\usr\bin\bash.exe` with `DEVKITPRO`,
+  `DEVKITARM`, and the UCRT64/MSYS tool paths set in that shell.
+- The Makefile's `test` target initially failed because `python3` is not
+  installed in MSYS2. Set `PYTHON` to the installed Windows Python executable;
+  do not install or change dependencies just to work around this environment.
+- Build only the experimental `.3dsx` during format/runtime development. Do
+  not produce a release `.cia` until the original taxi and city road work
+  together as gameplay and the result is verified on Old 3DS.
+- Baseline commands and outcomes:
+
+  ```text
+  py -m unittest discover -s tests -p 'test_*.py'
+  Result: 5 tests passed.
+
+  In PowerShell from the repository root:
+  @'
+  import py_compile
+  from pathlib import Path
+  paths = list(Path('tools').glob('*.py')) + list(Path('tests').glob('*.py'))
+  for path in paths:
+      py_compile.compile(str(path), doraise=True)
+  print(f'compiled {len(paths)} Python files')
+  '@ | py -
+  Result: 18 Python files compiled.
+
+  In MSYS2 Bash:
+  export DEVKITPRO=/opt/devkitpro
+  export DEVKITARM=$DEVKITPRO/devkitARM
+  export PATH=/ucrt64/bin:/usr/bin:$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH
+  export PYTHON=/c/Users/SüleymanYavuz/AppData/Local/Programs/Python/Python312/python.exe
+  cd '/c/Users/SüleymanYavuz/Documents/Midnight Club 3DS/mc3-3ds'
+  make test
+  Result: C vehicle physics assertions passed; 2 Makefile Python tests passed.
+
+  Same MSYS2 environment:
+  make -B \
+    MC3_MODEL_PATH='/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/va_taxi_s_assembled.mc3m' \
+    MC3_WORLD_PATH='/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/sd_graph.mc3m'
+  Result: 3DSX compiled, linked, and packaged successfully with the existing
+  local taxi and graph conversions. This is a build check, not a runtime or
+  playability check.
+  ```
