@@ -1,5 +1,30 @@
 # Decisions and verification log
 
+## 2026-12-10 — Static recompilation research
+
+- Compared `anthonyhfm/psprism` (GPL-3.0-or-later), `sp00nznet/psprecomp`
+  (MIT), and `jessicanataliagta/PSPRecomp` (MIT) from their public GitHub
+  repository pages and READMEs. Their claimed scope, present title/platform
+  support, and ARM32 assessment are recorded in `notes/RECOMP_PLAN.md`.
+- Selected `sp00nznet/psprecomp` only as the first candidate for a contained
+  PC/toolchain evaluation: its own description identifies a C11 translation
+  toolkit/runtime and MIT terms. ARM32/devkitARM/Old 3DS support is not
+  documented or verified; portability is a hypothesis, not a result.
+- Studied MiniBandit/MKW-3DS README/release notes for a local own-disc builder,
+  generated SD data, build/runtime logs, distance-based detail, Old 3DS
+  reductions in object detail/particles, lower detail under memory pressure,
+  and drawing optimizations. Its README identifies it as a native port with
+  recreated physics/rendering/audio/menus, so it is not evidence that static
+  recompilation is feasible. Current license terms restrict reuse of newer
+  code in another port.
+- User-specified phase gates remain: PC translated code must render the
+  original game loading screen before beginning the 3DS recompilation layer;
+  Old 3DS speed needs measured frame and memory data. No emulator or console
+  test was performed during this research step.
+- Switched the clean checkout from local `master` to local `main` tracking
+  `origin/main`; both pointed to `dcaeacb`. Research note is pending commit and
+  push. The requested `recomp` branch should be created after the push.
+
 ## 2026-12-10 — Initial queue and baseline
 
 - Keep the supplied `PSP_GAME` tree read-only. Work from the archive and make

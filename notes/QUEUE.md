@@ -2,6 +2,29 @@
 
 Status: 2026-12-10 (updated)
 
+## Static recompilation project phases
+
+1. **DONE — Research.** Comparison and recommendation are in
+   `notes/RECOMP_PLAN.md`. MKW-3DS is recorded as a native recreation, not a
+   recompilation precedent.
+2. **NEXT — PC recompile.** Pin and inspect `sp00nznet/psprecomp`; translate
+   local `BOOT.BIN`; implement only the imports, threads, files, input, and GE
+   behavior observed as execution reaches them. Use PPSSPP as a behavioral
+   reference. Gate on the game's own loading screen being drawn by translated
+   code.
+3. **NOT STARTED — 3DS layer.** Begin only after phase 2's PC gate. Use the
+   same translated game code with the Citro3D/libctru layer; measure binary
+   size and memory; verify emulator and Old 3DS separately.
+4. **NOT STARTED — Packaging.** One command for 3DSX and CIA after the 3DS
+   loading-screen gate; keep source and generated copyrighted files local.
+5. **NOT STARTED — Performance decision.** Add SD telemetry and compare full
+   recompilation with a defined hybrid on Old 3DS. Provide numerical evidence
+   before a playable-speed verdict.
+6. **NOT STARTED — Gameplay.** Main menu, car/city load, driving, then a race.
+
+The earlier native-prototype work queue below remains useful for asset research
+and independent tasks, but does not satisfy these recompilation phase gates.
+
 1. **DONE** — Confirm the project builds and tests pass. Exact commands and
    results are in `notes/DECISIONS.md`.
 2. **DONE** — Survey readable city and vehicle `.mesh` resources in the local

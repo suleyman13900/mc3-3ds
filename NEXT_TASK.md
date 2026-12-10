@@ -1,5 +1,20 @@
 ﻿# Next task
 
+## Recompilation project checkpoint (2026-12-10)
+
+- Phase 1 research is documented in `notes/RECOMP_PLAN.md` and the decision
+  log. No source code or game assets were changed in this research step.
+- The checkout is now on local `main`, tracking `origin/main`; the prior local
+  `master` pointed to the same clean commit. Research documentation is the
+  only finished work to commit/push before creating `recomp`.
+- Next: after pushing the Phase 1 note on `main`, create/switch to branch
+  `recomp`. Pin and inspect `sp00nznet/psprecomp` externally, then begin PC
+  translation of local `BOOT.BIN`. Do not start the 3DS recompilation phase
+  until the translated PC build draws the game's own loading screen.
+- The phase gate and test evidence are strict: compiled is not run; a black
+  screen or native substitute is not the game's loading screen. There is no
+  current recompilation, PC execution, emulator execution, or console run.
+
 ## Current checkpoint
 
 - The first bounded geometry candidate is decoded and wired through an experimental runtime path. The same record count/layout was cross-checked in a second vehicle resource (`vp_z28_69`), but neither is yet a semantically validated mesh or playable scene.
