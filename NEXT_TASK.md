@@ -2,15 +2,20 @@
 
 ## Recompilation project checkpoint (2026-12-10)
 
-- Phase 1 research is documented in `notes/RECOMP_PLAN.md` and the decision
-  log. No source code or game assets were changed in this research step.
-- The research note is committed locally on `main` as `4c634f6`. Pushing
-  `main` failed because this environment has no GitHub credentials
-  (`SEC_E_NO_CREDENTIALS`); the commit remains ahead of `origin/main`.
-- The local `recomp` branch is created from that commit. Next, pin and inspect
-  `sp00nznet/psprecomp` externally, then begin PC
-  translation of local `BOOT.BIN`. Do not start the 3DS recompilation phase
-  until the translated PC build draws the game's own loading screen.
+- Phase 1 research is documented in `notes/RECOMP_PLAN.md`.
+- The local toolkit checkout and generated `BOOT.BIN` C corpus are persisted
+  under Git-ignored `recomp-local/`. Toolkit commit:
+  `14749c1f9a94cecf55070d676ce80bc61cf49a5f`.
+- devkitARM sample sizing is recorded in `notes/RECOMP_MEMORY.md`: estimated
+  native text is 20.60 MiB plus 2.48 MiB runtime BSS. A rough 57.1 MiB baseline
+  leaves too little room for a full game in the default 64 MiB Old 3DS
+  application region; extended-memory fit is unverified. Apply the documented
+  reachability, lazy registration, sparse memory and streaming reductions.
+- PC translation reached `module_start`, but no guest worker ran, no GE command
+  was issued and no framebuffer was produced. Trace CreateThread/StartThread
+  results and get a minimal worker to execute before pursuing first GE draw.
+  Do not start 3DS recompilation until translated code draws the game's own
+  loading screen.
 - The phase gate and test evidence are strict: compiled is not run; a black
   screen or native substitute is not the game's loading screen. There is no
   current recompilation, PC execution, emulator execution, or console run.

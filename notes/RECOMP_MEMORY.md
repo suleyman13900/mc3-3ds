@@ -1,0 +1,99 @@
+# Recompiler size and memory gate
+
+Updated 2026-12-10. This is a devkitARM object-sample estimate, not a fully
+linked 3DS binary or a device measurement.
+
+## Persisted local workspace
+
+`recomp-local/` is Git-ignored. It contains the pinned toolkit checkout,
+generated MC3 source derived from the local `BOOT.BIN`, ARM sample objects,
+runtime objects, and PC build snapshots. `recomp-local/STATE.md` records the
+layout. Toolkit commit: `14749c1f9a94cecf55070d676ce80bc61cf49a5f`.
+Generated C and game assets must remain local and uncommitted. The CMake/Ninja
+Python launchers were copied with their package directories; set `PYTHONPATH`
+to `recomp-local/tools/cmake` when invoking the copied CMake launcher.
+
+## devkitARM sample
+
+Compiler: `C:\\msys64\\opt\\devkitpro\\devkitARM\\bin\\arm-none-eabi-gcc.exe`.
+The 11 evenly distributed generated translation units (ten 64-function units
+and the final partial unit) compiled for ARMv6K/MPcore with `-O2`, hard-float,
+soft TLS, and function/data sections. The ten full units averaged 42,022 bytes
+of `.text` each. Scaling that mean to 445 units estimates 18,699,924 bytes
+(17.83 MiB) for generated function code.
+
+Two separate 1,000-row `mc3_register.c` samples compiled successfully:
+
+* Interior-label registrations: 19,792 bytes, extrapolated to 92,496 rows:
+  1,830,681 bytes (1.75 MiB).
+* Function registrations: 19,864 bytes, extrapolated to 28,435 entries:
+  564,833 bytes (0.54 MiB).
+
+All 18 runtime C sources and the generated import unit compiled. Their summed
+object sections are 502,360 bytes `.text`, 30 bytes `.data`, and 2,599,857
+bytes `.bss` (2.48 MiB). These are unlinked object totals. Combined estimated
+native `.text` is 21,597,798 bytes (about 20.60 MiB), before linker/section
+effects. The full registration translation unit was not compiled: GCC reached
+about 1.4 GB host working set and was stopped. Sample scaling has uncertainty;
+this is not a size guarantee.
+
+## Memory comparison
+
+The toolkit currently reserves 32 MiB PSP RAM, 2 MiB PSP VRAM and 16 KiB
+scratchpad. MC3's two `BOOT.BIN` PT_LOAD segments map through `0x01707CD8`,
+about 23.03 MiB including its large BSS. A conservative simultaneous total is
+therefore:
+
+| Component | Approximate size |
+| --- | ---: |
+| Guest RAM + guest VRAM + scratchpad | 34.02 MiB |
+| MC3 module mapping (overlaps guest RAM address space; not additive in a
+  correct shared guest address map) | 23.03 MiB of the 32 MiB guest RAM |
+| Estimated native generated code, labels, registration and runtime text | 20.60 MiB |
+| Runtime static BSS | 2.48 MiB |
+| **Minimum rough allocation** | **about 57.1 MiB**, plus stacks, dispatch tables,
+  loader buffers, graphics buffers and asset staging |
+
+The 23.03 MiB module map is inside the 32 MiB PSP RAM address space, so it must
+not be double-counted. The aggregate estimate is 34.02 + 20.60 + 2.48 = 57.10
+MiB before unmeasured runtime overhead. The 4.8 MB executable loader copy is
+temporary and should be released after loading. The dispatch table and thread
+stacks are not yet measured.
+
+Old 3DS default application memory is commonly 64 MiB; extended Old 3DS
+application modes include 96 MiB. At 64 MiB, the rough 57.1 MiB leaves less
+than 7 MiB before graphics/runtime overhead and is a no-go for a full content
+game. At 96 MiB it is only a provisional fit on paper, with about 39 MiB before
+other application allocations if comparing against the aggregate above; that
+headroom must still cover code estimate error, thread stacks, dispatch data,
+framebuffers and streamed game assets. No Old 3DS package-mode or runtime
+measurement has been made.
+
+## Recommended reductions before a 3DS port
+
+1. Replace the eager 32 MiB guest-RAM allocation with a sparse guest address
+   map that commits pages on demand while preserving PSP-visible semantics.
+2. Generate code only from a reachability trace rooted at `module_start`,
+   exports and observed indirect targets; trap and log unresolved targets.
+3. Avoid registering all 92,496 interior labels eagerly. Retain proven branch
+   targets and add lazy fallback lookup for unregistered computed jumps.
+4. Link with `-Os`, function/data sections, linker garbage collection and
+   stripping; compare a full link rather than adding object sizes alone.
+5. Stream assets and remove duplicate staging copies; bound caches and
+   graphics buffers explicitly.
+6. Implement and measure a libctru-compatible thread/synchronization backend.
+
+## PC first-GE status
+
+The translated `module_start` returned after one dispatch. It invoked
+`sceKernelCreateThread` and `sceKernelStartThread`; the bootstrap then advanced
+300 host frame waits, but the thread dump showed only the boot thread and the
+GE reported zero lists and zero commands. There is no framebuffer. This run
+does not pass the loading-screen gate. The host-linked smoke build was
+configured with the toolkit's inline scheduler; switching the CMake cache to
+the experimental real-thread mode triggered a rebuild failure in the current
+temporary host build (compiler subprocess returned failure without diagnostics).
+The separate real-thread toolkit build exists, but its CTest `hle` and
+`scheduler` cases failed and its thread-lifecycle tests hung. Next PC task:
+trace the exact create/start return values and thread entry PC, then make one
+minimal worker execute before attempting GE again. Do not start the 3DS port.

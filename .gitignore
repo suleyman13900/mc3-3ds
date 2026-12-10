@@ -12,3 +12,4 @@ __pycache__/
 /model.shbin
 /model.shbin.o
 /model_shbin.h
+/recomp-local/

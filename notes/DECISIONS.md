@@ -278,3 +278,13 @@ make -B \
 Result: shader, ARM11 code, ELF, RomFS, and `.3dsx` packaging succeeded. This
 verifies build/package only, not visible rendering, gameplay, or hardware
 performance. No CIA was produced.
+
+## Recompiler workspace persistence and ARM sizing (2026-12-10)
+
+The local `sp00nznet/psprecomp` checkout and generated MC3 C from the local BOOT.BIN were moved from temporary storage into Git-ignored `recomp-local/`. Pinned toolkit commit: `14749c1f9a94cecf55070d676ce80bc61cf49a5f`. Generated code, assets, and build products remain local and untracked.
+
+Eleven representative generated translation units compiled with devkitARM (ARMv6K/MPcore, `-O2`, hard-float, soft TLS). Ten full units averaged 42,022 bytes `.text`; scaling across 445 units gives 18,699,924 bytes. Two 1,000-row samples of `mc3_register.c` extrapolate to 1,830,681 bytes for 92,496 interior-label registrations and 564,833 bytes for 28,435 function registrations. All 18 runtime sources and imports compiled; summed object sections are 502,360 bytes `.text`, 30 bytes `.data`, 2,599,857 bytes `.bss`. Estimated native text is 21,597,798 bytes (20.60 MiB), plus 2.48 MiB runtime BSS. This is object-sample extrapolation, not a fully linked size. The full registration TU compile was cancelled after the host compiler reached about 1.4 GB working set.
+
+The estimated minimum including PSP guest RAM/VRAM/scratchpad is about 57.1 MiB. Module mapped bytes are part of the 32 MiB guest RAM and must not be double-counted. This leaves less than 7 MiB in a 64 MiB Old 3DS application region before stacks, graphics buffers, dispatch tables and assets; full-game 64 MiB fit is a no-go absent reduction. A 96 MiB mode may fit on paper but is unverified. See `notes/RECOMP_MEMORY.md` for assumptions and proposed reductions.
+
+The translated PC module entry returned after one dispatch and called CreateThread/StartThread, but 300 frame waits produced no guest worker, GE command, or framebuffer. The real-thread toolkit configuration previously failed two CTest groups and hung thread lifecycle tests; a host rebuild attempt with it did not compile. Next diagnose the exact guest thread entry and return values. This does not reach the game's loading screen.

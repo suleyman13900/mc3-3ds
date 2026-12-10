@@ -7,11 +7,13 @@ Status: 2026-12-10 (updated)
 1. **DONE — Research.** Comparison and recommendation are in
    `notes/RECOMP_PLAN.md`. MKW-3DS is recorded as a native recreation, not a
    recompilation precedent.
-2. **NEXT — PC recompile.** Pin and inspect `sp00nznet/psprecomp`; translate
-   local `BOOT.BIN`; implement only the imports, threads, files, input, and GE
-   behavior observed as execution reaches them. Use PPSSPP as a behavioral
-   reference. Gate on the game's own loading screen being drawn by translated
-   code.
+2. **IN PROGRESS — PC recompile.** Pinned toolkit and generated source are
+   persisted in ignored `recomp-local/`. The translated `module_start` returns,
+   but its created worker does not execute in the current host bootstrap. GE
+   reports zero commands and there is no framebuffer. Next: trace thread create
+   and start arguments/results and execute the worker before implementing the
+   GE calls it reaches. Gate on the game's own loading screen being drawn by
+   translated code.
 3. **NOT STARTED — 3DS layer.** Begin only after phase 2's PC gate. Use the
    same translated game code with the Citro3D/libctru layer; measure binary
    size and memory; verify emulator and Old 3DS separately.
@@ -21,6 +23,11 @@ Status: 2026-12-10 (updated)
    recompilation with a defined hybrid on Old 3DS. Provide numerical evidence
    before a playable-speed verdict.
 6. **NOT STARTED — Gameplay.** Main menu, car/city load, driving, then a race.
+
+**Memory gate:** devkitARM sample scaling estimates 20.60 MiB native text and
+2.48 MiB runtime BSS, with a rough 57.1 MiB baseline including guest buffers.
+Full-game fit in default Old 3DS application memory is a no-go without shrinking;
+see `notes/RECOMP_MEMORY.md` for assumptions, uncertainty, and reduction plan.
 
 The earlier native-prototype work queue below remains useful for asset research
 and independent tasks, but does not satisfy these recompilation phase gates.
