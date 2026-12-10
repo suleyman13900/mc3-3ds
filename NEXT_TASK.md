@@ -1,5 +1,37 @@
 # Next task
 
+## mc3port study and current priority (2026-12-10)
+
+- The separate `SickSartori/mc3port` clone and its `xport` submodule were
+  reviewed at pinned commits. mc3port is native Xbox Remix x86-on-Windows, not
+  PSP recompilation; its Xbox CPU, kernel, NV2A, XACT and vehicle resources
+  are not substitutes for PSP MIPS/GE/SAS/assets.
+- The DAVE container/name-codec layer is genuinely shared: the independent
+  xport-style decoder exactly matched all 13,697 names in our local PSP
+  archive. `tools/decode_dave_archive.py` now uses the matching 48-symbol
+  table, with a regression test. Xbox asset payload compatibility is not
+  established.
+- Research reports: `MC3PORT_RESEARCH.md`, `COMPATIBILITY_MATRIX.md`, and
+  `REUSABLE_COMPONENTS.md`.
+- The prior scheduler work gives `psp_cpu` true host TLS, full guest-state
+  snapshots and priority/ready-sequence scheduling. The targeted 11 HLE,
+  scheduler and lifecycle tests passed; the full toolkit CTest run still has
+  unrelated `io_open` and `io_stat` fixture failures. These tests do not prove
+  translated-game startup is fixed.
+
+### Next
+
+1. Use the supplied read-only ISO as the raw UMD device; the extracted tree remains the path/stat root.
+   A runtime trace confirms one-byte reads from offsets 0 and 539479 now
+   succeed, resolving the prior EISDIR/zero-byte failure.
+2. The ISO-backed host then remains CPU-bound without further IO or frame
+   output. A full label-traced build is in progress to identify the guest
+   execution loop. This is not a scheduler fix or successful startup; the
+   translated game's own loading screen remains unverified.
+3. Keep the 3DS backend, packaging and performance verdict gated on translated
+   BOOT.BIN drawing original game output on PC. No PSP emulator or Old 3DS run
+   is claimed.
+
 ## Recompilation project checkpoint (2026-12-10)
 
 - Phase 1 research is documented in `notes/RECOMP_PLAN.md`.

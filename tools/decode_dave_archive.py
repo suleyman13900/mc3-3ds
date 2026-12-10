@@ -18,7 +18,7 @@ HEADER_SIZE = 0x10
 ENTRY_BASE = 0x800
 ENTRY_SIZE = 0x10
 MAX_ENTRIES = 1_000_000
-CHARS = "\x00 #$()-./?0123456789_abcdefghijklmnopqrstuvwxyz~\x7f"
+CHARS = "\x00 #$()-./?0123456789_abcdefghijklmnopqrstuvwxyz~"
 
 
 @dataclass(frozen=True)

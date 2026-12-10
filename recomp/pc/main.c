@@ -24,7 +24,10 @@ static void trace_startup_registers(uint32_t addr) {
 static void report_and_exit(void) {
     fprintf(stderr, "dispatch budget reached: %llu calls\n",
             (unsigned long long)psp_dispatch_calls());
+    psp_trace_dump();
     psp_ge_dump_stats(stderr);
+    fprintf(stderr, "I/O bytes read: %llu\n",
+            (unsigned long long)psp_io_bytes_read());
     psp_threadman_dump(stderr);
     psp_hle_dump_counts(stderr, 40);
     if (capture_path && psp_display_capture(capture_path) == 0)
@@ -75,10 +78,21 @@ extern void psp_recomp_register(void);
 
 int main(int argc, char **argv) {
     if (argc != 4) {
-        fprintf(stderr, "usage: mc3_pc_host RELOCATED_IMAGE PSP_GAME capture.ppm\n");
+        fprintf(stderr, "usage: mc3_pc_host RELOCATED_IMAGE DISC_ROOT capture.ppm\n");
         return 2;
     }
     capture_path = argv[3];
+    uint64_t dispatch_budget = 10000000u;
+    const char *budget_text = getenv("PSPRECOMP_DISPATCH_BUDGET");
+    if (budget_text && *budget_text) {
+        char *end = NULL;
+        unsigned long long parsed = strtoull(budget_text, &end, 0);
+        if (end == budget_text || *end || !parsed) {
+            fprintf(stderr, "invalid PSPRECOMP_DISPATCH_BUDGET: %s\n", budget_text);
+            return 5;
+        }
+        dispatch_budget = (uint64_t)parsed;
+    }
     if (psp_mem_init() != 0) return 3;
     psp_cpu_reset();
     psp_hle_init();
@@ -87,7 +101,9 @@ int main(int argc, char **argv) {
     psp_trace_watch_add(0x08344CDCu, trace_startup_registers);
     psp_trace_watch_add(0x0838CCCCu, trace_startup_registers);
     psp_trace_watch_add(0x0800016Cu, trace_startup_registers);
-    psp_io_set_root(argv[2]);
+    psp_io_set_root("recomp-local/host");
+    psp_io_set_umd_root(argv[2]);
+    psp_io_set_umd_image(getenv("PSPRECOMP_UMD_IMAGE"));
     psp_render_select("software");
 
     psp_module module;
@@ -96,7 +112,7 @@ int main(int argc, char **argv) {
         return 4;
     }
     psp_recomp_register();
-    psp_dispatch_set_budget(10000000u, report_and_exit);
+    psp_dispatch_set_budget(dispatch_budget, report_and_exit);
     uint32_t result = psp_module_start(&module);
     fprintf(stderr, "module_start returned 0x%08X after %llu dispatches\n",
             result, (unsigned long long)psp_dispatch_calls());
@@ -110,6 +126,8 @@ int main(int argc, char **argv) {
                     (unsigned long long)psp_display_vblanks());
     }
     psp_ge_dump_stats(stderr);
+    fprintf(stderr, "I/O bytes read: %llu\n",
+            (unsigned long long)psp_io_bytes_read());
     psp_threadman_dump(stderr);
     psp_hle_dump_counts(stderr, 40);
     if (psp_display_capture(capture_path) == 0)

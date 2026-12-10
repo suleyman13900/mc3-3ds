@@ -46,7 +46,9 @@ compile_game_unit() {
     source="$1"
     object="$OUT/game/$(basename "${source%.c}").obj"
     local trace_flags=()
-    if [[ "${PSPRECOMP_TRACE_STARTUP:-0}" == 1 && ( "$source" == *mc3_funcs_000.c || "$source" == *mc3_funcs_372.c ) ]]; then
+    if [[ "${PSPRECOMP_TRACE_ALL:-0}" == 1 ||
+          ( "${PSPRECOMP_TRACE_STARTUP:-0}" == 1 &&
+            ( "$source" == *mc3_funcs_000.c || "$source" == *mc3_funcs_372.c ) ) ]]; then
         trace_flags=(-DPSPRECOMP_TRACE)
     fi
     gcc "${CFLAGS[@]}" "${trace_flags[@]}" -I"$GENERATED" -O2 -c "$source" -o "$object"

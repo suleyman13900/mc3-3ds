@@ -7,24 +7,25 @@ Status: 2026-12-10 (updated)
 1. **DONE — Research.** Comparison and recommendation are in
    `notes/RECOMP_PLAN.md`. MKW-3DS is recorded as a native recreation, not a
    recompilation precedent.
-2. **BLOCKED — PC recompile.** Pinned toolkit and generated source are
-   persisted in ignored `recomp-local/`. `BOOT.BIN` is relocated to
-   `0x08000000`; the PC host starts the module and worker threads. The main
-   worker is created at `0x080000BC` with 128 KiB stack and starts successfully.
-   `$k0` setup removes the first write-to-`0x4` fault. The runtime now treats a
-   zero `$ra` at a guest thread root as a return rather than dispatching to
-   address zero; the run advances through the `gpo1` worker and starts a
-   streamer thread. The next CreateThread call enters HLE with expected guest
-   registers but the handler reads zeros, implicating shared CPU state across
-   host-thread scheduling. A serialized-HLE experiment preserves the `gpo1`
-   arguments but then faults reading `0x74` during StartThread. Inline
-   scheduling hangs in child execution, and the real-thread configuration
-   failed toolkit lifecycle tests. Three approaches have failed to produce a
-   stable guest context handoff. Needed: deterministic context capture/restore
-   or a cooperative guest scheduler with repeatable runtime tests. No GE
-   command or framebuffer was observed. Do not begin the 3DS layer until this
-   boundary is repaired and the game's own loading screen is drawn.
-   Gate on the game's own loading screen being drawn by translated code.
+2. **BLOCKED — PC recompile.** The pinned toolkit/generated source remain in
+   ignored `recomp-local/`; `BOOT.BIN` is relocated at `0x08000000`. The
+   runtime has per-host-thread PSP CPU state, full per-guest-thread register
+   snapshots, and ready-thread ordering by priority then sequence. The
+   `sceKernelSysClock2USec` NID is implemented and its optional-output and
+   invalid-pointer cases are tested. Raw UMD ISO backing now lets the guest's
+   `umd0:` one-byte reads succeed at offsets 0 and 539479; the extracted tree
+   remains the path/stat root. The full toolkit CTest run passes 27/27 and the
+   repository Python suite passes 16/16. The translated host then remains
+   CPU-bound before further IO/frame output; a full label-traced build is
+   underway. No original framebuffer/loading screen is verified. Do not begin
+   the 3DS layer until translated game code draws its own loading screen.
+
+**mc3port research:** `MC3PORT_RESEARCH.md`, `COMPATIBILITY_MATRIX.md` and
+`REUSABLE_COMPONENTS.md` document the Xbox/PSP boundaries. The DAVE
+container/name codec is the one confirmed shared layer: an independent
+xport-style decoder matched all 13,697 names in the supplied PSP archive.
+Xbox vehicle, city, GPU, kernel and audio implementations are not compatible
+drop-ins.
 3. **NOT STARTED — 3DS layer.** Begin only after phase 2's PC gate. Use the
    same translated game code with the Citro3D/libctru layer; measure binary
    size and memory; verify emulator and Old 3DS separately.
