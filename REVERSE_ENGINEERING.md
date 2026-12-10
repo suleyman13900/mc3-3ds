@@ -22,11 +22,13 @@ format analysis. Original files were opened read-only.
 - 4,800,880 bytes.
 - Begins with `~PSP`, identifying a PSP executable/PRX container rather than a
   plain ELF at byte zero.
-- This project does not attempt to decrypt, patch, or execute it.
+- Independently checked SHA-256: `1C2F430B5F5BAEA7DABD56E5499A1BE2D577667259FB374E80CBD707B70BDD6C`.
+- Begins with `~PSP` and contains no ELF magic sequence in this file. It is a PSP executable/container wrapper, not the directly inspectable ELF payload.
 
 `PSP_GAME/SYSDIR/BOOT.BIN`
 
 - 4,800,544 bytes.
+- Independently checked SHA-256: `041E96E5442EB7022479D0C294AB21D8BC537FA185C5FDD1A3656FF9F01046BA`.
 - Begins with an ELF32 little-endian header; machine ID is 8 (MIPS).
 - Raw ELF header reports type `0xFFA0`, entry point zero, and two loadable
   segments. This is PSP-specific/atypical enough that a generic ELF loader
@@ -36,6 +38,9 @@ format analysis. Original files were opened read-only.
   `sceGe_user`, `sceDisplay`, `sceCtrl`, `sceAudio`, `ThreadManForUser`,
   `SysMemUserForUser`, `ModuleMgrForUser`, and `IoFileMgrForUser`. No ordinary
   `.symtab` section was found, so normal function-level symbols are unavailable.
+- Of this pair, `BOOT.BIN` is the directly inspectable game-code candidate:
+  it contains the plain PSP ELF and `.text`. `EBOOT.BIN` is the `~PSP` wrapper;
+  its payload has not been decrypted or decoded here.
 - `.text` is 0x38C76C bytes; the second loadable segment reserves about 20.1 MB
   of memory. A Capstone MIPS32LE disassembly of the first `.text` bytes succeeds
   and shows PSP-stub call sites, but this is not yet a full control-flow,
@@ -65,6 +70,8 @@ format analysis. Original files were opened read-only.
 - Disc ID: `ULUS10021`
 - Disc version: `2.02`
 - Required PSP system version: `2.60`
+- Independent SFO parsing confirmed title `Midnight Club 3: Dub Edition`, disc
+  ID `ULUS10021`, and disc version `2.02`.
 
 ## Asset inventory
 

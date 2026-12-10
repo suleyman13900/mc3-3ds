@@ -19,6 +19,14 @@ Updated: 2026-12-10
 - No geometry has been decoded or rendered. No general extractor exists; candidate limitations are in `ASSET_FORMATS.md` and `REVERSE_ENGINEERING.md`.
 - Next: map the candidate's geometry stream and locate its actual vertex/index buffers and referenced textures; validate decoded geometry before conversion.
 
+## Supplied game tree verification — TESTED
+
+- Independently SHA-256 checked `BOOT.BIN` and `EBOOT.BIN`; `BOOT.BIN` is the directly inspectable MIPS ELF, while `EBOOT.BIN` is a `~PSP` container.
+- `PARAM.SFO` confirms `Midnight Club 3: Dub Edition`, `ULUS10021`, version `2.02`.
+- Recursively inventoried 197 files under `PSP_GAME` into `ASSET_INVENTORY.csv`.
+- Stream-read the full `pspasset.dat` to EOF and computed a SHA-256. Candidate table scan read all 13,697 rows; 3 guessed offset/length ranges are out of bounds, so those fields still need interpretation.
+- These checks confirm the supplied files are readable, but do not validate or run the game.
+
 ## Overall project
 
 **Not playable.** The current target cannot display original MC3 content or run a race. Host physics tests and successful package generation are not gameplay validation.
