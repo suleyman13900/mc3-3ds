@@ -9,3 +9,8 @@
 
 Development continues on host-side tools, rendering integration, and tests
 without waiting for these hardware checks.
+
+- To unblock road decoding, provide a known-labeled original San Diego road
+  mesh/material or a reliable format reference that maps PCK record/block IDs
+  to road geometry. The supplied archive is sufficient for structural
+  analysis, but the current records do not label geometry or draw calls.

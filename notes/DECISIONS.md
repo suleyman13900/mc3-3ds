@@ -72,3 +72,21 @@
   no text `.mesh` road resource was identified.
 - Four synthetic survey tests and all nine Python tests pass; all 20 Python
   source/test files compile. The project Makefile test target also passes.
+
+## 2026-12-10 — Road block probe outcome
+
+- Tried three separate avenues for a confirmed road block:
+  1. The DAVE survey found no city `.mesh` resources; the city `.graph` files
+     are readable navigation data, not road surface geometry.
+  2. Traced the San Diego PCK sparse-table references through `0x09169DC4`
+     and `0x09169F6C` records to 768 bounded `0x091D7008` blocks. 677 blocks
+     per variant have palette/index-shaped payloads, but no validated mesh,
+     material, or draw relationship identifies one as a road.
+  3. Profiled the 2,091,742-byte expanded stream as 209,174 ten-byte records.
+     Its five-lane signed-16 interpretation spans nearly the full integer
+     range in each lane and does not establish a coordinate/index schema.
+     Direct-color previews of the 91 nonmatching blocks were similarly
+     inconclusive.
+- Mark queue item 3 blocked rather than mislabeling a texture or graph edge as
+  a road. Resume when a known-labeled road block/material relationship or a
+  reliable format reference is available. Continue item 4 independently.

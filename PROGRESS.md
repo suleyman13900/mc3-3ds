@@ -17,7 +17,11 @@ Updated: 2026-12-10
 - The new read-only DAVE survey confirmed 298 readable text `.mesh` resources
   across the archive, but none in city folders. It found three city `.graph`
   files with readable text headers and 127 city PSPPCK packages. There is no
-  text road mesh, so queue item 3 continues through the binary city records.
+  text road mesh, so queue item 3 required binary city package investigation.
+- Three distinct city-road probes (text mesh survey, PCK reference tracing, and
+  decompressed-stream structure inspection) did not establish a road geometry
+  block. Queue item 3 is blocked pending a known-labeled road/material link or
+  reliable format reference; taxi texture rendering proceeds independently.
 
 ## Native vehicle/runtime path — EARLY EXPERIMENT
 

@@ -8,9 +8,12 @@ Status: 2026-12-10
    DAVE archive with `tools/survey_dave_meshes.py`. All 298 archived `.mesh`
    resources parse as readable text, but there are no `.mesh` paths in the
    city folders. All three city `.graph` resources are readable ASCII text.
-3. **IN PROGRESS** — Decode one original San Diego road block by tracing the
-   binary `.psppck` records; the survey found no city text meshes.
-4. **PENDING** — Render the taxi with original UVs and texture.
+3. **BLOCKED: ROAD FORMAT SEMANTICS** — Three independent probes have not
+   identified a road geometry block: there are no city text meshes; traced
+   `0x091D7008` blocks have texture-like size/layout but no mesh/draw
+   relationships; and the 2,091,742-byte stream has no validated vertex
+   interpretation. See `notes/FOR_ME.md` for the reference needed to resume.
+4. **IN PROGRESS** — Render the taxi with original UVs and texture.
 5. **PENDING** — Put the taxi and decoded road into one scene with a follow
    camera.
 6. **PENDING** — Add ground and wall collision with host tests.
