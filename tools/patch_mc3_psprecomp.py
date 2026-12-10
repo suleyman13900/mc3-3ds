@@ -102,6 +102,70 @@ def apply(toolkit: Path) -> None:
         ("psp_cpu_state psp_cpu;\n",
          "PSPRECOMP_THREAD_LOCAL psp_cpu_state psp_cpu;\n"),
     ])
+    patch_text(src / "mem.c", [
+        ("psp_memory psp_mem;\nuint64_t   psp_mem_bad_access;\n",
+         "psp_memory psp_mem;\nuint64_t   psp_mem_bad_access;\n"
+         "/* Mapped module image; it aliases PSP RAM when its guest range permits. */\n"
+         "static uint8_t *g_module;\n"
+         "static uint32_t g_module_base, g_module_size;\n"
+         "static int g_module_owned;\n"),
+        ("/* The loaded module image, for a PRX linked outside the RAM window. */\n"
+         "static uint8_t *g_module;\n"
+         "static int g_module_owned;\n"
+         "static uint32_t g_module_base, g_module_size;\n",
+         "/* Module image backing is declared with the PSP memory map above. */\n"),
+        ("void psp_mem_free(void) {\n"
+         "    free(psp_mem.ram);\n"
+         "    free(psp_mem.vram);\n"
+         "    free(psp_mem.scratch);\n"
+         "    psp_mem.ram = psp_mem.vram = psp_mem.scratch = NULL;\n"
+         "}\n",
+         "void psp_mem_free(void) {\n"
+         "    if (g_module_owned) free(g_module);\n"
+         "    g_module = NULL;\n"
+         "    g_module_base = g_module_size = 0;\n"
+         "    g_module_owned = 0;\n"
+         "    free(psp_mem.ram);\n"
+         "    free(psp_mem.vram);\n"
+         "    free(psp_mem.scratch);\n"
+         "    psp_mem.ram = psp_mem.vram = psp_mem.scratch = NULL;\n"
+         "}\n"),
+        ("int psp_mem_map_module(uint32_t base, uint32_t size) {\n"
+         "    free(g_module);\n"
+         "    g_module = (uint8_t *)calloc(1, size ? size : 1);\n"
+         "    if (!g_module) { g_module_size = 0; return -1; }\n"
+         "    g_module_base = base;\n"
+         "    g_module_size = size;\n"
+         "    return 0;\n"
+         "}\n",
+         "int psp_mem_map_module(uint32_t base, uint32_t size) {\n"
+         "    uint64_t end = (uint64_t)base + size;\n"
+         "    if (g_module_owned) free(g_module);\n"
+         "    g_module = NULL;\n"
+         "    g_module_base = base;\n"
+         "    g_module_size = 0;\n"
+         "    g_module_owned = 0;\n"
+         "    if (size && psp_mem.ram && base >= PSP_RAM_BASE &&\n"
+         "        end <= (uint64_t)PSP_RAM_BASE + PSP_RAM_SIZE) {\n"
+         "        g_module = psp_mem.ram + (base - PSP_RAM_BASE);\n"
+         "        g_module_size = size;\n"
+         "        return 0;\n"
+         "    }\n"
+         "    g_module = (uint8_t *)calloc(1, size ? size : 1);\n"
+         "    if (!g_module) return -1;\n"
+         "    g_module_owned = 1;\n"
+         "    g_module_size = size;\n"
+         "    return 0;\n"
+         "}\n"),
+    ])
+    patch_text(toolkit / "tests" / "test_module.c", [
+        ("    CHECK(start_k0 && psp_read32(start_k0 + 4), \"k0 points at a thread block with a reent pointer\");\n",
+         "    CHECK(start_k0 && psp_read32(start_k0 + 4), \"k0 points at a thread block with a reent pointer\");\n"
+         "    CHECK(psp_mem_map_module(PSP_RAM_BASE, 4096) == 0, \"module within PSP RAM maps without a second allocation\");\n"
+         "    CHECK(psp_mem_ptr(PSP_RAM_BASE, 4) == psp_mem.ram, \"module view aliases the PSP RAM backing\");\n"
+         "    psp_write32(PSP_RAM_BASE, 0x4D433344u);\n"
+         "    CHECK(psp_mem.ram[0] == 0x44 && psp_mem.ram[1] == 0x33, \"module writes update the shared guest RAM\");\n"),
+    ])
     patch_text(src / "hle" / "host_thread.h", [
         ("#define HOST_TLS __declspec(thread)",
          "#if defined(_MSC_VER)\n"
@@ -126,6 +190,13 @@ def apply(toolkit: Path) -> None:
         ("static uint64_t        g_baton_takes;      /* every acquisition, by anyone */",
          "static uint64_t        g_baton_takes;      /* every acquisition, by anyone */\n"
          "static uint64_t        g_ready_sequence;"),
+    ])
+    patch_text(threadman, [
+        ("#else\n/* Inline mode has no host threads and never waits in real time. */\n",
+         "#else\n"
+         "void psp_threadman_hle_enter(void) {}\n"
+         "void psp_threadman_hle_leave(void) {}\n"
+         "/* Inline mode has no host threads and never waits in real time. */\n"),
     ])
     patch_text(threadman, [
         ("#if PSPRECOMP_REAL_THREADS\n"

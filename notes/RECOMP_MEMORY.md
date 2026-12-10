@@ -1,115 +1,72 @@
 # Recompiler size and memory gate
 
-Updated 2026-12-10. This is a devkitARM object-sample estimate, not a fully
-linked 3DS binary or a device measurement.
+Updated 2026-12-10 (real full ARM11 link). This replaces the earlier object-sample estimate.
 
-## Persisted local workspace
+## Real full-link measurement (devkitARM, 2026-12-10)
 
-`recomp-local/` is Git-ignored. It contains the pinned toolkit checkout,
-generated MC3 source derived from the local `BOOT.BIN`, ARM sample objects,
-runtime objects, and PC build snapshots. `recomp-local/STATE.md` records the
-layout. Toolkit commit: `14749c1f9a94cecf55070d676ce80bc61cf49a5f`.
-Generated C and game assets must remain local and uncommitted. The CMake/Ninja
-Python launchers were copied with their package directories; set `PYTHONPATH`
-to `recomp-local/tools/cmake` when invoking the copied CMake launcher.
+- Toolchain: `C:\msys64\opt\devkitpro\devkitARM\bin\arm-none-eabi-gcc.exe` (devkitARM)
+- Build: `tools/build_mc3_arm32.sh` (`-Os`, `-ffunction-sections -fdata-sections`, `--gc-sections`, `-Wl,-u,psp_recomp_register -Wl,-u,psp_module_start`, `PSPRECOMP_REAL_THREADS=0`)
+- Output: `recomp-local/build/arm32/mc3-relocated-full/mc3-recomp-footprint.elf` (local, not committed)
+- ELF file size: 69,973,508 bytes (66.73 MiB) including debug sections; debug sections are not loaded on 3DS.
 
-## devkitARM sample
+Loaded/runtime-relevant sections (`size -A`):
 
-Compiler: `C:\\msys64\\opt\\devkitpro\\devkitARM\\bin\\arm-none-eabi-gcc.exe`.
-The 11 evenly distributed generated translation units (ten 64-function units
-and the final partial unit) compiled for ARMv6K/MPcore with `-O2`, hard-float,
-soft TLS, and function/data sections. The ten full units averaged 42,022 bytes
-of `.text` each. Scaling that mean to 445 units estimates 18,699,924 bytes
-(17.83 MiB) for generated function code.
+| Section | Size (bytes) | MiB |
+| --- | ---: | ---: |
+| `.text` | 40,938,568 | 39.04 |
+| `.rodata` | 12,944 | 0.01 |
+| `.data` | 7,516 | 0.01 |
+| `.tdata` | 0 | 0.00 |
+| `.tbss` | 3,876 | 0.00 |
+| `.bss` | 2,090,560 | 1.99 |
+| **Loaded static total** | **43,053,464** | **41.06** |
 
-Two separate 1,000-row `mc3_register.c` samples compiled successfully:
+Notes:
+- `.text` is 39.04 MiB for the full translated MC3 corpus (28,516 function bodies) plus full registration/import/runtime code linked into one image.
+- `.bss` is 1.99 MiB (runtime/toolkit statics). The PSP guest RAM/VRAM/scratch are allocated by `psp_mem_init()` at runtime (calloc), not in `.bss`.
+- This is a link/size measurement, not an Old 3DS execution measurement.
 
-* Interior-label registrations: 19,792 bytes, extrapolated to 92,496 rows:
-  1,830,681 bytes (1.75 MiB).
-* Function registrations: 19,864 bytes, extrapolated to 28,435 entries:
-  564,833 bytes (0.54 MiB).
+## Runtime memory (code-level, not measured on device)
 
-All 18 runtime C sources and the generated import unit compiled. Their summed
-object sections are 502,360 bytes `.text`, 30 bytes `.data`, and 2,599,857
-bytes `.bss` (2.48 MiB). These are unlinked object totals. Combined estimated
-native `.text` is 21,597,798 bytes (about 20.60 MiB), before linker/section
-effects. The full registration translation unit was not compiled: GCC reached
-about 1.4 GB host working set and was stopped. Sample scaling has uncertainty;
-this is not a size guarantee.
+`psp_mem_init()` currently allocates:
+- PSP RAM: `PSP_RAM_SIZE` = 32 MiB (`0x02000000`)
+- PSP VRAM: `PSP_VRAM_SIZE` = 2 MiB (`0x00200000`)
+- Scratchpad: 16 KiB (`0x00004000`)
 
-## Memory comparison
+`psp_mem_map_module()` was patched locally to alias a module image into PSP RAM when the guest range fits (MC3 base `0x08000000`, span `0x01800000` / 24 MiB fits inside 32 MiB PSP RAM). That avoids a second 24 MiB module-image allocation, but it still requires the full 32 MiB PSP RAM buffer.
 
-The toolkit currently reserves 32 MiB PSP RAM, 2 MiB PSP VRAM and 16 KiB
-scratchpad. MC3's two `BOOT.BIN` PT_LOAD segments map through `0x01707CD8`,
-about 23.03 MiB including its large BSS. A conservative simultaneous total is
-therefore:
+Dispatch/registration runtime cost:
+- 121,013 total registrations exist in generated code (28,516 functions + 92,497 interior labels).
+- `psp_register()` stores one hash-table slot per unique address; slot is 12 bytes on 32-bit (`addr + fn ptr + used`).
+- 121,013 entries need >= 161,351 slots at load < 0.75, so the table grows to 262,144 slots = 3,145,728 bytes (~3.0 MiB) for the table alone, plus registration startup work.
+- I added a local reduction: `psp_register_label()` is a no-op unless `PSPRECOMP_REGISTER_LABELS` is defined. This avoids inserting 92,497 label entries at runtime, but the label registration *code/data still links* because label and function registrations are emitted in the same generated registration shards.
 
-| Component | Approximate size |
-| --- | ---: |
-| Guest RAM + guest VRAM + scratchpad | 34.02 MiB |
-| MC3 module mapping (overlaps guest RAM address space; not additive in a
-  correct shared guest address map) | 23.03 MiB of the 32 MiB guest RAM |
-| Estimated native generated code, labels, registration and runtime text | 20.60 MiB |
-| Runtime static BSS | 2.48 MiB |
-| **Minimum rough allocation** | **about 57.1 MiB**, plus stacks, dispatch tables,
-  loader buffers, graphics buffers and asset staging |
+Conservative minimum (loaded static + required PSP buffers + dispatch table estimate):
+- 41.06 MiB (loaded sections)
+- + 34.02 MiB (32 MiB RAM + 2 MiB VRAM + 16 KiB scratch)
+- + ~0.69 MiB minimum function-only dispatch table (28,516 entries -> 65,536 slots * 12 B) if labels are not inserted
+- = **~75.8 MiB minimum**, before thread stacks, loader buffers, file buffers, GE/display staging, 3DS graphics buffers, heap fragmentation, or ROMFS assets.
 
-The 23.03 MiB module map is inside the 32 MiB PSP RAM address space, so it must
-not be double-counted. The aggregate estimate is 34.02 + 20.60 + 2.48 = 57.10
-MiB before unmeasured runtime overhead. The 4.8 MB executable loader copy is
-temporary and should be released after loading. The dispatch table and thread
-stacks are not yet measured.
+If labels were inserted (old behavior), dispatch table alone becomes ~3.0 MiB and minimum becomes ~78.1 MiB.
 
-Old 3DS default application memory is commonly 64 MiB; extended Old 3DS
-application modes include 96 MiB. At 64 MiB, the rough 57.1 MiB leaves less
-than 7 MiB before graphics/runtime overhead and is a no-go for a full content
-game. At 96 MiB it is only a provisional fit on paper, with about 39 MiB before
-other application allocations if comparing against the aggregate above; that
-headroom must still cover code estimate error, thread stacks, dispatch data,
-framebuffers and streamed game assets. No Old 3DS package-mode or runtime
-measurement has been made.
+## Old 3DS fit verdict
 
-## Recommended reductions before a 3DS port
+- **64 MiB default Old 3DS application region: NO-GO.** The 39.04 MiB text alone plus 34.02 MiB PSP buffers is already over budget before stacks/heap/graphics.
+- **96 MiB extended-memory mode: still not credible as-is.** ~75.8 MiB minimum leaves ~20 MiB theoretical headroom, but that must cover 3DS OS/runtime overhead, stack, heap, graphics command/frame buffers, file I/O buffers, and measurement uncertainty. A real Old 3DS run is required; do not claim fit.
 
-1. Replace the eager 32 MiB guest-RAM allocation with a sparse guest address
-   map that commits pages on demand while preserving PSP-visible semantics.
-2. Generate code only from a reachability trace rooted at `module_start`,
-   exports and observed indirect targets; trap and log unresolved targets.
-3. Avoid registering all 92,496 interior labels eagerly. Retain proven branch
-   targets and add lazy fallback lookup for unregistered computed jumps.
-4. Link with `-Os`, function/data sections, linker garbage collection and
-   stripping; compare a full link rather than adding object sizes alone.
-5. Stream assets and remove duplicate staging copies; bound caches and
-   graphics buffers explicitly.
-6. Implement and measure a libctru-compatible thread/synchronization backend.
+## Reductions applied locally (safe / measurable direction)
 
-## PC first-GE status
+1. `psp_mem_map_module()` aliases module images into PSP RAM when the module range is inside the allocated PSP RAM window. This removes the need for a separate 24 MiB MC3 module allocation.
+2. `psp_mem_init()` now supports compile-time `PSPRECOMP_RAM_SIZE` / `PSPRECOMP_VRAM_SIZE` caps (default unchanged). This is for controlled experiments only; too-small values can break game behavior.
+3. `psp_register_label()` is a no-op unless `PSPRECOMP_REGISTER_LABELS` is defined. This reduces runtime dispatch-table growth/startup if the app is rebuilt to use it, but does **not** remove linked registration code yet.
 
-The translated `module_start` returned after one dispatch. It invoked
-`sceKernelCreateThread` and `sceKernelStartThread`; the bootstrap then advanced
-300 host frame waits, but the thread dump showed only the boot thread and the
-GE reported zero lists and zero commands. There is no framebuffer. This run
-does not pass the loading-screen gate. The host-linked smoke build was
-configured with the toolkit's inline scheduler; switching the CMake cache to
-the experimental real-thread mode triggered a rebuild failure in the current
-temporary host build (compiler subprocess returned failure without diagnostics).
-The separate real-thread toolkit build exists, but its CTest `hle` and
-`scheduler` cases failed and its thread-lifecycle tests hung. Next PC task:
-trace the exact create/start return values and thread entry PC, then make one
-minimal worker execute before attempting GE again. Do not start the 3DS port.
+## Reductions still needed before real 3DS packaging
 
-## HLE argument race follow-up (2026-12-10)
+1. **Do not link label-registration shards/calls for a production build.** Current shards mix function and label registrations; split them so function-only registration can be linked alone (expected to reduce startup work and allow a smaller dispatch table; may also reduce linked code size).
+2. **Shrink translated code footprint.** 39.04 MiB `.text` is the dominant blocker. Options: reachable-function trace from real startup, dead-code stripping by actual reachability, per-feature overlays, or a hybrid interpreter/JIT fallback for cold code. Any claim needs a new measured link.
+3. **Reduce guest memory reservation.** Try 24 MiB PSP RAM (module fits) and smaller VRAM only with runtime validation; keep 32 MiB as fallback until proven.
+4. **Measure on hardware/emulator.** Report actual Old 3DS free linear/app memory, load success/failure, and title-screen result. No claim without a run.
 
-Rebuilt the active real-thread `runtime/threadman.obj` archive member with temporary diagnostics and ran `mc3_pc_host_debug_create.exe` against the local read-only game tree. `psp_hle_call` logs the second `sceKernelCreateThread` guest arguments as `a0=0x083A5230`, `a1=0x082B5AB8`, `a2=0x15`, and `a3=0x400`; the first statements in `hle_CreateThread` read zero for every argument. The same run correctly snapshots the initial main-worker and `gpo1` thread arguments, then starts the `streamer` thread. Thus the callsite values are correct before handler entry, while the HLE handler sees a clobbered global register file. This is evidence for an HLE/thread scheduling race, not a bad guest callsite. The resulting entry-zero thread and null dispatch at `0x08001180` remain; GE list/command/framebuffer counters are still zero. Next change the runtime boundary so one guest CPU context cannot be switched between the syscall trace and HLE handler, then rerun and trace the next failure. No PPSSPP runtime, emulator, or 3DS observation was made.
+## Previous sample estimate (superseded)
 
-An experimental patch now takes the thread scheduler baton around each `psp_hle_call`, and the corresponding source patch is in `tools/patch_mc3_psprecomp.py`. The relinked `mc3_pc_host_serial_hle.exe` no longer records zero arguments for the `gpo1` CreateThread, confirming that HLE dispatch was reading a shared register file across a context switch. However, the run faults reading `0x74` at the subsequent StartThread trampoline before the worker proceeds to the next CreateThread. It reports GE `0 lists, 0 commands, 0 finishes` and no framebuffer. This is not a fix: CPU ownership is being lost or transferred around the syscall return/trampoline, and the zero-RA dispatch from the earlier run was not reached. The Python launcher was inaccessible in this session, so patcher unit tests were not rerun. No emulator or 3DS run was made.
-
-## UMD sector / registration build follow-up (2026-12-10)
-
-The raw `umd0:` path now follows 2048-byte sector semantics for reads and 32/64-bit `SEEK_SET`, `SEEK_CUR`, and `SEEK_END`; the ISO stat path fills `st_private[0]` with the file's LBN. A local host run reports LBN 25728 and reads the `Dave` header, then performs 583 logged sector reads up to sector 262403 before a 45-second timeout. It did not reach expected sector 565207. The run did not report the old `0x08053A40` watch event, but its final state is unknown; no GE command or framebuffer was observed. The untranslated VFPU instruction at `0x08047AA4` remains a likely startup blocker.
-
-The generated registry has 121,013 entries (28,516 function registrations and 92,497 interior labels), split into 31 C units. One complete split build succeeded, and a second no-change build invoked GCC zero times with unchanged binary/object timestamps. Project Python tests pass 18/18. Full toolkit CTest is 26/27: only the pre-existing VFPU test fails; targeted sector-I/O CTest passes. These host/build checks do not verify Old 3DS memory fit or playability.
-
-## First GE / original title capture (2026-12-10)
-
-The local display HLE previously accepted arbitrary `sceDisplaySetFrameBuf` arguments, so three later `0xCDCDCDCD` calls replaced the valid `0x04000000` buffer and capture reported no framebuffer. PPSSPP's `sceDisplaySetFramebuf` implementation validates sync, pointer region/alignment, stride, and pixel format. Matching validation now accepts the game's valid 512-wide 8888 buffer and returns `0x80000103` for those invalid pointers without overwriting it. The host then completes 300 frame waits, reports 27 GE lists/103,027 commands and 7,865,808 pixels written, and saves a 480×272 PPM. Local conversion and inspection show the original Midnight Club 3 DUB Edition logo and Rockstar copyright. This meets the initial PC title-image gate, not a playable-game or Old 3DS gate. The logs still report unsupported VFPU instructions; title-menu interaction/gameplay and the read at sector 565207 are unverified.
+The earlier 20.60 MiB text / 57.1 MiB rough baseline was an object-sample extrapolation. The real full link is much larger (39.04 MiB text, ~75.8+ MiB minimum runtime). Use the real-link numbers above.
