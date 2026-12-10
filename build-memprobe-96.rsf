@@ -21,6 +21,7 @@ AccessControlInfo:
   ReleaseKernelMinor: "33"
   MemoryType: Application
   SystemMode: 96MB
+  SystemModeExt: Legacy
   IdealProcessor: 0
   AffinityMask: 1
   Priority: 16
