@@ -11,14 +11,19 @@
   leaves too little room for a full game in the default 64 MiB Old 3DS
   application region; extended-memory fit is unverified. Apply the documented
   reachability, lazy registration, sparse memory and streaming reductions.
-- PC translation reached `module_start`, but no guest worker ran, no GE command
-  was issued and no framebuffer was produced. Trace CreateThread/StartThread
-  results and get a minimal worker to execute before pursuing first GE draw.
-  Do not start 3DS recompilation until translated code draws the game's own
-  loading screen.
+- PC translation now relocates `BOOT.BIN` at `0x08000000` and a host build
+  runs its `module_start`. The trace confirms `sceKernelCreateThread` receives
+  name `0x0838D528`, entry `0x080000BC`, priority `0x20`, and stack size
+  `0x20000`, returning UID `0x00040000`; `sceKernelStartThread` receives that
+  UID and returns success. The worker and additional game threads execute.
+  Startup still faults on a write to `0x00000004`, reaches unresolved calls at
+  address zero, and submits no GE commands or framebuffer. Trace guest state
+  and PRX relocations to clear this next blocker. Do not start 3DS
+  recompilation until translated code draws the game's own loading screen.
 - The phase gate and test evidence are strict: compiled is not run; a black
-  screen or native substitute is not the game's loading screen. There is no
-  current recompilation, PC execution, emulator execution, or console run.
+  screen or native substitute is not the game's loading screen. The PC
+  recompiled code has run through worker startup but has not reached GE output.
+  No emulator or console run has been made.
 
 ## Current checkpoint
 

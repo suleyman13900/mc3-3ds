@@ -8,12 +8,13 @@ Status: 2026-12-10 (updated)
    `notes/RECOMP_PLAN.md`. MKW-3DS is recorded as a native recreation, not a
    recompilation precedent.
 2. **IN PROGRESS — PC recompile.** Pinned toolkit and generated source are
-   persisted in ignored `recomp-local/`. The translated `module_start` returns,
-   but its created worker does not execute in the current host bootstrap. GE
-   reports zero commands and there is no framebuffer. Next: trace thread create
-   and start arguments/results and execute the worker before implementing the
-   GE calls it reaches. Gate on the game's own loading screen being drawn by
-   translated code.
+   persisted in ignored `recomp-local/`. `BOOT.BIN` is relocated to
+   `0x08000000`; the PC host starts the module and worker threads. The main
+   worker is created at `0x080000BC` with 128 KiB stack and starts successfully.
+   It faults writing to address `0x4`; unresolved calls target address zero.
+   GE reports zero commands and no framebuffer. Next: trace register state and
+   missing PRX relocations until the original code reaches its first GE draw.
+   Gate on the game's own loading screen being drawn by translated code.
 3. **NOT STARTED — 3DS layer.** Begin only after phase 2's PC gate. Use the
    same translated game code with the Citro3D/libctru layer; measure binary
    size and memory; verify emulator and Old 3DS separately.
