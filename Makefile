@@ -20,8 +20,14 @@ PYTHON ?= python3
 ROMFS := romfs
 ROMFS_MODEL := $(ROMFS)/player_car.mc3m
 ROMFS_WORLD := $(ROMFS)/sd_city_graph.mc3m
+ROMFS_TAXI_BODY := $(ROMFS)/taxi_body.t3x
+ROMFS_TAXI_WHEEL := $(ROMFS)/taxi_wheel.t3x
+ROMFS_TAXI_UNDERCAR := $(ROMFS)/taxi_undercar.t3x
 MC3_MODEL_PATH ?=
 MC3_WORLD_PATH ?=
+MC3_TAXI_BODY_T3X ?=
+MC3_TAXI_WHEEL_T3X ?=
+MC3_TAXI_UNDERCAR_T3X ?=
 
 include $(DEVKITARM)/3ds_rules
 
@@ -60,12 +66,27 @@ $(ROMFS_WORLD): | $(ROMFS)
 	@test -f "$(MC3_WORLD_PATH)" || { echo "Converted city graph not found: $(MC3_WORLD_PATH)"; exit 1; }
 	cp "$(MC3_WORLD_PATH)" "$@"
 
+$(ROMFS_TAXI_BODY): | $(ROMFS)
+	@test -n "$(MC3_TAXI_BODY_T3X)" || { echo "Set MC3_TAXI_BODY_T3X to the local taxi body T3X."; exit 1; }
+	@test -f "$(MC3_TAXI_BODY_T3X)" || { echo "Taxi body T3X not found: $(MC3_TAXI_BODY_T3X)"; exit 1; }
+	cp "$(MC3_TAXI_BODY_T3X)" "$@"
+
+$(ROMFS_TAXI_WHEEL): | $(ROMFS)
+	@test -n "$(MC3_TAXI_WHEEL_T3X)" || { echo "Set MC3_TAXI_WHEEL_T3X to the local taxi wheel T3X."; exit 1; }
+	@test -f "$(MC3_TAXI_WHEEL_T3X)" || { echo "Taxi wheel T3X not found: $(MC3_TAXI_WHEEL_T3X)"; exit 1; }
+	cp "$(MC3_TAXI_WHEEL_T3X)" "$@"
+
+$(ROMFS_TAXI_UNDERCAR): | $(ROMFS)
+	@test -n "$(MC3_TAXI_UNDERCAR_T3X)" || { echo "Set MC3_TAXI_UNDERCAR_T3X to the local taxi undercar T3X."; exit 1; }
+	@test -f "$(MC3_TAXI_UNDERCAR_T3X)" || { echo "Taxi undercar T3X not found: $(MC3_TAXI_UNDERCAR_T3X)"; exit 1; }
+	cp "$(MC3_TAXI_UNDERCAR_T3X)" "$@"
+
 $(BUILD)/test_vehicle_physics: tests/test_vehicle_physics.c source/vehicle_physics.c source/vehicle_physics.h | $(BUILD)
 	PATH="/ucrt64/bin:$$PATH" $(HOSTCC) -std=c99 -Wall -Wextra -Werror -O2 "$<" source/vehicle_physics.c -lm -o "$@"
 
 test: $(BUILD)/test_vehicle_physics
 	PATH="/ucrt64/bin:$$PATH" "./$(BUILD)/test_vehicle_physics"
-	$(PYTHON) -m unittest tests.test_convert_dave_mesh -v
+	$(PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
 
 $(TARGET).elf: $(BUILD)/main.o $(BUILD)/vehicle_physics.o $(BUILD)/model_asset.o model.shbin.o
 	$(CC) $(LDFLAGS) -L"$(CTRULIB)/lib" -o "$@" $(filter %.o,$^) $(LIBS)
@@ -73,7 +94,7 @@ $(TARGET).elf: $(BUILD)/main.o $(BUILD)/vehicle_physics.o $(BUILD)/model_asset.o
 $(TARGET).smdh:
 	smdhtool --create "$(APP_TITLE)" "$(APP_DESCRIPTION)" "$(APP_AUTHOR)" "$(ICON)" "$@"
 
-$(TARGET).3dsx: $(TARGET).elf $(TARGET).smdh $(ROMFS_MODEL) $(ROMFS_WORLD)
+$(TARGET).3dsx: $(TARGET).elf $(TARGET).smdh $(ROMFS_MODEL) $(ROMFS_WORLD) $(ROMFS_TAXI_BODY) $(ROMFS_TAXI_WHEEL) $(ROMFS_TAXI_UNDERCAR)
 	3dsxtool "$<" "$@" --smdh="$(TARGET).smdh" --romfs="$(ROMFS)"
 
 $(TARGET).cia: $(TARGET).elf $(TARGET).smdh build-cia.rsf

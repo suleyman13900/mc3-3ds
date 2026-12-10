@@ -1,6 +1,6 @@
 # Work queue
 
-Status: 2026-12-10
+Status: 2026-12-10 (updated)
 
 1. **DONE** — Confirm the project builds and tests pass. Exact commands and
    results are in `notes/DECISIONS.md`.
@@ -8,21 +8,33 @@ Status: 2026-12-10
    DAVE archive with `tools/survey_dave_meshes.py`. All 298 archived `.mesh`
    resources parse as readable text, but there are no `.mesh` paths in the
    city folders. All three city `.graph` resources are readable ASCII text.
-3. **BLOCKED: ROAD FORMAT SEMANTICS** — Three independent probes have not
-   identified a road geometry block: there are no city text meshes; traced
-   `0x091D7008` blocks have texture-like size/layout but no mesh/draw
-   relationships; and the 2,091,742-byte stream has no validated vertex
-   interpretation. See `notes/FOR_ME.md` for the reference needed to resume.
-4. **IN PROGRESS** — Render the taxi with original UVs and texture.
-5. **PENDING** — Put the taxi and decoded road into one scene with a follow
-   camera.
-6. **PENDING** — Add ground and wall collision with host tests.
-7. **PENDING** — Add a simple checkpoint race loop.
+3. **BLOCKED: PPSSPP GROUND TRUTH NEEDED** — Existing archive traces do not
+   associate `0x091D7008` blocks with a road draw. Use the exact PPSSPP capture
+   procedure in `notes/FOR_ME.md` to save a San Diego road frame dump, selected
+   GE draw-call details, and local texture dumps. Match by texture dimensions,
+   palette/index data, and visual contents—not by assuming PCK pointers equal
+   PSP VRAM addresses.
+4. **IMPLEMENTED; VISUAL CONFIRMATION PENDING** — MC3M v2 now preserves taxi
+   positions, UVs, colors, and three `.type`-mapped texture batches. The
+   textured Citro3D path and local T3X assets compile into a 3DSX. No emulator
+   or console is available here to verify actual rendering.
+4a. **BUILD DONE; OLD 3DS RUN PENDING** — Added a selectable 2,000–30,000
+   textured-triangle stress test with live vehicle physics, on-screen
+   frame-time and free-application-memory readings. Built into the local 3DSX
+   before items 5–7. Hardware run is still required.
+5. **BLOCKED BY ITEM 3** — Put the taxi and a confirmed original road block
+   into one scene with a follow camera. Do not substitute graph edges or
+   texture-shaped PCK blocks for decoded road geometry.
+6. **PENDING; ROAD NOT REQUIRED** — Add ground and wall collision using
+   synthetic test geometry, with host tests. This item is independent of city
+   PCK decoding.
+7. **PENDING** — Add a simple checkpoint race loop after collision tests.
 8. **BLOCKED: HARDWARE REQUIRED** — Measure frame time and memory on an Old
-   3DS. Hardware access and a person to launch the build are required; see
-   `notes/FOR_ME.md`. Continue software-side work on the preceding items.
+   3DS, including the stress-test levels. Hardware access and a person to run
+   the build are required; see `notes/FOR_ME.md`. Continue item 6 without
+   waiting for item 3.
 
-Original game assets are read-only and local. Do not commit extracted or
-converted copyrighted game content. Do not describe the port as playable or
-publish a release CIA until the combined original-content gameplay scene is
+Original game assets, PPSSPP captures, and converted copyrighted content are
+read-only/local and must not be committed. Do not describe the port as playable
+or publish a release CIA until the combined original-content gameplay scene is
 verified on target hardware.

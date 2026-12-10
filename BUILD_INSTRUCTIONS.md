@@ -1,37 +1,62 @@
 # Build instructions
 
-Requirements: devkitPro with devkitARM/libctru, GNU Make, and `makerom` for CIA packaging. Python tools are optional; Capstone is required only by the MIPS disassembler.
+Requirements: devkitPro with devkitARM/libctru, GNU Make, `tex3ds`, and Python
+3. Keep the PSP tree read-only. Extracted game assets, converted models,
+textures, PPSSPP dumps, and build RomFS files must stay local and out of Git.
 
-First extract and convert the original high-LOD San Diego taxi geometry from the local PSP archive, then convert the San Diego graph:
+Extract the San Diego taxi, including its local PA8 textures, then convert the
+high-LOD meshes and San Diego navigation graph:
 
 ```sh
 python tools/decode_dave_archive.py \
   "path/to/PSP_GAME/USRDIR/pspasset.dat" \
   --prefix vehicle/va_taxi_s/ --extract-to work/va_taxi_s
 python tools/convert_text_vehicle.py \
-  work/va_taxi_s/vehicle/va_taxi_s work/va_taxi_s.mc3m
-
+  work/va_taxi_s/vehicle/va_taxi_s work/taxi_textured.mc3m
+python tools/decode_mc3_tex.py \
+  work/va_taxi_s/vehicle/va_taxi_s/texture_psp/va_taxi_s.tex \
+  work/taxi_body.png
+python tools/decode_mc3_tex.py \
+  work/va_taxi_s/vehicle/va_taxi_s/texture_psp/va_whl_truck_chrm.tex \
+  work/taxi_wheel.png
+python tools/decode_mc3_tex.py \
+  work/va_taxi_s/vehicle/va_taxi_s/texture_psp/va_undercar_1.tex \
+  work/taxi_undercar.png
+tex3ds -f rgba8 -z none -o work/taxi_body.t3x work/taxi_body.png
+tex3ds -f rgba8 -z none -o work/taxi_wheel.t3x work/taxi_wheel.png
+tex3ds -f rgba8 -z none -o work/taxi_undercar.t3x work/taxi_undercar.png
 python tools/convert_city_graph.py \
   "path/to/PSP_GAME/USRDIR/city/sd/sd.graph" \
   work/sd_city_graph.mc3m
 ```
 
-The taxi converter assembles the high LOD shell, roof sign, and four wheels using the local `.type` and `.skel` offsets. It exports positions and material tags; it does not yet include original UVs, colors, textures, normals, or shader passes.
-
-Provide the two local converted assets when building. `MC3_MODEL_PATH` is the
-original San Diego taxi high-LOD geometry (position-only); `MC3_WORLD_PATH` is the generated
-graph polygon asset:
+In MSYS2 Bash, set the devkitPro paths and point Make at those local files:
 
 ```sh
-MC3_MODEL_PATH="work/va_taxi_s.mc3m" \
-MC3_WORLD_PATH="work/sd_city_graph.mc3m" make
+export DEVKITPRO=/opt/devkitpro
+export DEVKITARM=$DEVKITPRO/devkitARM
+export PATH=/ucrt64/bin:/usr/bin:$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH
+make test
+make \
+  MC3_MODEL_PATH=work/taxi_textured.mc3m \
+  MC3_WORLD_PATH=work/sd_city_graph.mc3m \
+  MC3_TAXI_BODY_T3X=work/taxi_body.t3x \
+  MC3_TAXI_WHEEL_T3X=work/taxi_wheel.t3x \
+  MC3_TAXI_UNDERCAR_T3X=work/taxi_undercar.t3x
 ```
 
-This produces `mc3-3ds.3dsx` with both assets in RomFS. The graph conversion
-contains polygon positions and coarse node-type tags only. Original source files and converted assets must remain local. RomFS outputs are ignored build artifacts; do not commit or distribute them.
-The 3DSX build verifies compilation and packaging, not runtime behavior. The
-current build is not a full MC3 port; do not make a playable, parity, or Old 3DS
-performance claim until the city PCK, vehicle, gameplay, and target runtime are
-verified. Do not make a release CIA from this experimental path.
+On this Windows setup, set `PYTHON` to the installed Python executable when
+running `make test`; MSYS2 does not provide `python3`. The resulting `.3dsx`
+includes the textured taxi and graph-derived polygons. The graph is navigation
+data, not a decoded road mesh.
 
-The current controls are A accelerate, B brake/reverse, Circle Pad steer, R handbrake, and START exit. The environment is limited to graph-derived San Diego polygons; this is not yet Midnight Club 3 gameplay.
+Press **SELECT** to enter the Old 3DS stress mode. **UP/DOWN** selects 2,000
+through 30,000 textured test triangles in 2,000-triangle steps. A follow camera
+tracks the physics-controlled taxi over synthetic ground geometry. The bottom
+screen reports frame time and free application memory. **SELECT** returns to
+the prototype. No emulator or Old 3DS run has verified this mode yet.
+
+The `.3dsx` build verifies compilation and packaging, not runtime behavior.
+There is no playable port yet: original city road meshes, collision, race logic,
+and Old 3DS performance remain unverified. Do not make a release CIA until
+original content and gameplay work together and are runtime-tested.

@@ -27,7 +27,7 @@ Confidence labels: **verified** means directly observed in local files; **hypoth
 - A prior raw-byte scan found `san diego`, `detroit`, and `atlanta` in UI/config strings but missed archive paths because `Dave` stores filenames in 6-bit delta-compressed form. Decoding the filename table now confirms original world data and city PCK assets, as detailed above.
 - **Executable resource lookup evidence:** `BOOT.BIN` contains literal templates for `$/resources/city/%s_%s_%s` and the `_dt`, `_lite`, `_mini`, `_fog`, `_bnd` variants, plus separate prop and traffic templates. A bounded MIPS disassembly scan of `.text` found no direct `lui` plus `addiu`/`ori` materialization of these string addresses, and a raw 32-bit pointer search found no aligned pointer entries to the city templates. Those limited xref scans still do not resolve register-indirect lookups, but the decoded root archive now contains matching city package paths and confirms the resource families are present.
 - A broader printable-string scan found 11,907 null-terminated `.mesh` label occurrences (2,883 unique labels) in `pspasset.dat`. A heuristic filter for obvious environment terms (`road`, `street`, `building`, `terrain`, `bridge`, `ground`, and similar) produced six hits, all `sky02` vehicle customization parts. This does not prove that environment meshes are absent: names may be opaque, geometry may use another resource type, or payloads may be encoded.
-- No original texture, animation, collision, sound, or music payload has been decoded. Do not classify a payload by its four-byte prefix alone.
+- The San Diego taxi's body, wheel-chrome, and undercar PA8 textures are decoded locally. City PCK textures, animation, collision, sound, and music payloads are not yet decoded. Do not classify a payload by its four-byte prefix alone.
 
 ## PSPPCK structural probes
 
@@ -40,14 +40,17 @@ Confidence labels: **verified** means directly observed in local files; **hypoth
 ## Plain-text vehicle mesh resources
 
 - **Verified local traffic vehicle structure:** DAVE root entries under `vehicle/va_*` include readable `.mesh`, `.type`, and `.skel` files plus local PSP textures. A San Diego taxi high-LOD assembly references a shell, roof sign, and four wheel meshes. The `.type` high-LOD list supplies mesh-to-bone IDs, and the taxi skeleton provides wheel offsets.
-- The `.mesh` arrays include `Pos`, `Nrm`, `Cpv`, `Tex0`, `Adj`, and `Mtl` sections. `Adj` rows map position/normal/color/UV indices; material primitives use `TRISTRIP` or `TRISTRIP2` index lists. The new converter preserves source positions, resolves adjacency, expands strips, and applies skeleton translation offsets.
-- **Current conversion limit:** the prototype `MC3M` loader accepts only position vertices and 16-bit indices. Converted taxi output includes 808 source triangles from six high-LOD parts, but drops UVs, colors, normals, textures, material shaders, wheel animation, and shadow behavior. The extracted assets and converted geometry remain local and are not committed.
+- The `.mesh` arrays include `Pos`, `Nrm`, `Cpv`, `Tex0`, `Adj`, and `Mtl` sections. `Adj` rows map position/normal/color/UV indices; material primitives use `TRISTRIP` or `TRISTRIP2` index lists. The taxi converter preserves position, UV, and color attributes, expands strips, and applies skeleton translation offsets. Normals and full hierarchy/animation transforms are not used.
+- The taxi `.type` shader table and mesh material names map `#1` to wheel chrome, `#2`–`#4` to the body texture, and `#5` to the undercar texture; the shadow mesh is excluded. The renderer uses three local T3X images and modulates them by source vertex color. Original environment-map, emissive, damage, lighting, and shadow shader behavior is omitted.
+- `tools/convert_text_vehicle.py` emits experimental MC3M v2: a 60-byte header, 36-byte position/UV/color vertices, 16-bit indices, and contiguous 12-byte material batches. The taxi candidate contains 808 triangles and three batches. The 3DS loader retains v1 position-only compatibility. The extracted and converted game assets remain local and are not committed.
+- **Runtime status:** the MC3M v2 loader and textured Citro3D path compile into a local 3DSX. No emulator or Old 3DS run has verified visible output, texture orientation, or performance.
 
 ## PSP `.tex` files
 
 - **Verified local PA8 variant:** The San Diego taxi body texture `va_taxi_s.tex` is 64×64, format code 14, one mip level, and exactly 14 bytes of header + 1,024 bytes of 256-entry palette + 4,096 bytes of pixel indices. Applying BGRA palette entries to the 8-bit indices produces a coherent taxi livery preview. Matching 128×64 PA8 layouts were observed in `va_undercar_1.tex` and `va_whl_truck_chrm.tex`; the 16×16 type-16 proxy variants are not decoded by the current tool.
 - `tools/decode_mc3_tex.py` decodes this bounded type-14 PA8 variant to PNG, rejects unsupported type/mip counts, and checks exact payload length. It does not interpret swizzling, mip chains, shader effects, environment maps, or other texture types. The layout agrees with the [archived MC3 texture research thread](https://github.com/XeNTaXBackup/XeNTaXBackup.github.io/blob/main/markdown/Midnight%20Club%203%20Dub%20Edition%20Research%20Thread_12738.md).
-- The current `MC3M` vehicle pipeline still discards UVs and material-to-texture batches. This verified texture decode is not yet rendered by Citro3D.
+- The taxi body (64×64), wheel chrome (128×64), and undercar (128×64) PA8 images were decoded to local PNGs and packaged as RGBA8 T3X files with `tex3ds`. These generated files are local build inputs and are not committed.
+- The textured conversion/build path now carries UVs, colors, and material-to-texture batches into Citro3D. A successful 3DSX package is not proof of visual rendering; emulator or console confirmation is outstanding.
 
 ## San Diego city PCK follow-up
 

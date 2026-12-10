@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Convert a plain-text MC3 PSP .mesh resource to the local MC3M prototype.
+"""Parse plain-text MC3 PSP .mesh resources and emit legacy position-only MC3M.
 
-This handles the observed Pos/Nrm/Cpv/Tex0/Adj/Mtl layout. It uses adjacency
-records and triangle strips from the original mesh; the prototype MC3M output
-preserves positions and per-material tags, while dropping normals, UVs,
-vertex colors, textures, and material shader state.
+The shared parser handles the observed Pos/Nrm/Cpv/Tex0/Adj/Mtl layout and
+resolves per-vertex attributes. The standalone v1 output remains position
+only; the taxi assembler preserves UVs, colors and texture batches in v2.
 """
 
 from __future__ import annotations
@@ -92,6 +91,15 @@ class Adjunct:
     uv: int
 
 
+@dataclass(frozen=True)
+class MeshTriangle:
+    positions: tuple[tuple[float, float, float], ...]
+    uvs: tuple[tuple[float, float], ...]
+    colors: tuple[tuple[float, float, float, float], ...]
+    material_id: int
+    material_name: str
+
+
 def read_adjuncts(text: str) -> list[Adjunct]:
     blocks = named_blocks(text, "Adj")
     if len(blocks) != 1:
@@ -125,7 +133,7 @@ def decode_strip(indices: list[int], kind: str) -> list[tuple[int, int, int]]:
     return triangles
 
 
-def parse_mesh(raw: bytes) -> tuple[list[Quad], dict[str, int]]:
+def parse_mesh_with_attributes(raw: bytes) -> tuple[list[MeshTriangle], dict[str, int]]:
     text = raw.decode("ascii", errors="strict")
     positions = read_float_array(text, "Pos", 3)
     normals = read_float_array(text, "Nrm", 3)
@@ -145,10 +153,12 @@ def parse_mesh(raw: bytes) -> tuple[list[Quad], dict[str, int]]:
     if len(material_blocks) != declared_mats:
         raise ValueError(f"Mtl declares {declared_mats} materials but has {len(material_blocks)}")
 
-    quads = []
+    triangles = []
     triangle_count = 0
     strip_count = 0
     for material_id, material in enumerate(material_blocks):
+        name_match = re.search(r'\bName\s+"([^"]+)"', material)
+        material_name = name_match.group(1) if name_match else f"#{material_id}"
         prims = named_blocks(material, "Prim")
         if len(prims) != 1:
             raise ValueError(f"material {material_id} is missing its Prim block")
@@ -172,23 +182,36 @@ def parse_mesh(raw: bytes) -> tuple[list[Quad], dict[str, int]]:
             triangle_count += len(triangle_list)
             for triangle in triangle_list:
                 points = []
+                texcoords = []
+                vertex_colors = []
                 for adjunct_index in triangle:
-                    source_position = positions[adjuncts[adjunct_index].position]
-                    # The runtime, San Diego graph and vehicle physics all use
-                    # Y-up with driving on X/Z. Preserve the source basis here;
-                    # the axis swap in a MaxScript import is for 3ds Max's basis.
-                    points.append(source_position)
-                # MC3M metadata's first word is currently constrained by the
-                # DAVE converter validator's 80-byte raw-block convention.
-                # Store zero for text meshes and keep the material tag.
-                quads.append(Quad(0, material_id, (points[0], points[1], points[2], points[2])))
+                    adjunct = adjuncts[adjunct_index]
+                    # Preserve the source Y-up basis used by the runtime.
+                    points.append(positions[adjunct.position])
+                    texcoords.append(uvs[adjunct.uv])
+                    vertex_colors.append(colors[adjunct.color])
+                triangles.append(MeshTriangle(
+                    tuple(points), tuple(texcoords), tuple(vertex_colors), material_id, material_name,
+                ))
 
-    return quads, {
+    return triangles, {
         "positions": len(positions), "normals": len(normals),
         "colors": len(colors), "uvs": len(uvs), "adjuncts": len(adjuncts),
         "materials": len(material_blocks), "strips": strip_count,
         "triangles": triangle_count,
     }
+
+
+def parse_mesh(raw: bytes) -> tuple[list[Quad], dict[str, int]]:
+    triangles, counts = parse_mesh_with_attributes(raw)
+    quads = [
+        Quad(0, triangle.material_id, (
+            triangle.positions[0], triangle.positions[1],
+            triangle.positions[2], triangle.positions[2],
+        ))
+        for triangle in triangles
+    ]
+    return quads, counts
 
 
 def main() -> int:

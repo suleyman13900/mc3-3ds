@@ -64,9 +64,17 @@ A build is not a playable prototype until original MC3 assets are visibly used, 
 ## New original-vehicle asset path
 
 - Extracted the San Diego traffic taxi from local `pspasset.dat`. Its high-LOD `.type` and `.skel` describe the shell, sign, and four wheels; the plain-text `.mesh` data supplies indexed geometry.
-- Added `tools/convert_text_mesh.py` and `tools/convert_text_vehicle.py` to convert this assembly to the existing position-only MC3M runtime format. The assembled candidate contains 808 triangles from six high-LOD parts, with skeleton offsets applied to the wheels.
-- A software preview shows the recognizable original taxi shell. This is asset inspection, not a 3DS runtime result; textures and full shader/material rendering are not yet integrated.
+- `tools/convert_text_vehicle.py` now emits experimental MC3M v2 with 808 triangles, positions, UVs, colors, bone translations, and three material batches. The `.type` shader table maps body, wheel-chrome, and undercar textures; original shader effects, normals, full skeletal transforms, and wheel animation remain omitted.
+- Decoded the three local PA8 textures to PNG and T3X. The body atlas preview is recognizable, but the Citro3D path has not yet been visually run on emulator or hardware.
+- `source/model_asset.c` retains v1 compatibility and loads checked v2 vertex/batch sections and T3X textures. The vertex shader passes UV/color data and the renderer binds each material batch. This is compile-verified, not render-verified.
+
+## Old 3DS stress test build
+
+- Added a SELECT-accessible synthetic textured-triangle scene with exact levels from 2,000 to 30,000 in 2,000-triangle steps. UP/DOWN changes levels; the test uses the taxi body texture and keeps vehicle physics active.
+- The bottom-screen HUD reports measured frame time, a smoothed average, and free application memory. The mesh is synthetic, intentionally independent of undecoded road assets.
+- The stress build is packaged in the current local `.3dsx`, ahead of queue items 5–7. No emulator or Old 3DS is available in this session; results remain unmeasured. The hands-on run is in `notes/FOR_ME.md`.
+- Added PPSSPP Windows capture steps for a San Diego road GE draw call and matching local texture dumps. Captures must stay outside Git; queue item 3 is blocked pending those ground-truth files.
 
 ## Latest native build
 
-The 3DSX now packages the original San Diego taxi high-LOD shell, sign, and four wheels (808 position-only triangles) with the San Diego graph polygons. Build output is 384,268 bytes. This verifies compilation and RomFS packaging only; no emulator or Old 3DS run was performed, and the port is still not playable.
+The current 3DSX packages the original San Diego taxi high-LOD shell, sign, and four wheels (808 textured MC3M v2 triangles), three local taxi T3X textures, the San Diego graph polygons, and the optional synthetic stress scene. The forced build produced a 515,208-byte 3DSX; compilation and RomFS packaging are verified, but no emulator or Old 3DS run was performed. The port is still not playable.

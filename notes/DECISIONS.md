@@ -90,3 +90,81 @@
 - Mark queue item 3 blocked rather than mislabeling a texture or graph edge as
   a road. Resume when a known-labeled road block/material relationship or a
   reliable format reference is available. Continue item 4 independently.
+
+## 2026-12-10 — Taxi texture path and Old 3DS stress build
+
+- Extracted the local `vehicle/va_taxi_s/` archive entries into the existing
+  external analysis workspace. No PSP source file was modified and no original
+  or converted game asset was added to Git.
+- `tools/convert_text_mesh.py` now exposes position/UV/color/material data to
+  the taxi assembler. `tools/convert_text_vehicle.py` maps `.type` shader
+  indexes to the body, wheel-chrome, and undercar texture slots and emits
+  bounded MC3M v2. The local taxi conversion reports six meshes, 808
+  triangles, and three material batches (92,208 bytes).
+- Decoded the original local PA8 taxi textures to PNG and generated RGBA8 T3X
+  files with `tex3ds -f rgba8 -z none`. T3X sizes are 16,405 bytes (body) and
+  32,789 bytes each (wheel, undercar). These are local-only build inputs.
+- Updated the MC3M loader and PICA/Citro3D path for UVs, colors, and texture
+  batches, retaining v1 compatibility. The path compiles; it has not been run
+  on an emulator or console.
+- Added a runtime SELECT mode with synthetic textured triangle levels of
+  2,000–30,000 in 2,000 increments. It keeps physics input active and displays
+  current/average frame time and free application memory. This stress build
+  must be run on Old 3DS before items 5–7; no performance result is claimed.
+- Added `*.t3x` RomFS ignore rules so no generated/original textures can be
+  accidentally committed. All built RomFS game assets remain outside Git.
+- PPSSPP capture directions were verified against its current Windows menu
+  (`Debug > GE Debugger...`, `Debug > Save frame dump`) and developer settings
+  (`Texture Replacement > Save new textures`). Item 3 remains blocked until
+  the user provides local dump/call artifacts from a San Diego road view.
+- No emulator executable was found on PATH; no Old 3DS hardware test occurred.
+
+### Exact verification commands
+
+From the project directory:
+
+```text
+py -m unittest discover -s tests -p 'test_*.py' -v
+Result: 12 Python tests passed.
+```
+
+In PowerShell:
+
+```powershell
+@'
+import py_compile
+from pathlib import Path
+paths = list(Path('tools').glob('*.py')) + list(Path('tests').glob('*.py'))
+for path in paths:
+    py_compile.compile(str(path), doraise=True)
+print(f'compiled {len(paths)} Python files')
+'@ | py -
+Result: 21 Python files compiled.
+```
+
+In MSYS2 Bash from the repository root:
+
+```sh
+export DEVKITPRO=/opt/devkitpro
+export DEVKITARM=$DEVKITPRO/devkitARM
+export PATH=/ucrt64/bin:/usr/bin:$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH
+export PYTHON=/c/Users/SüleymanYavuz/AppData/Local/Programs/Python/Python312/python.exe
+make test
+```
+
+Result: host vehicle-physics assertions and all 12 Python tests passed.
+
+The forced local build command was:
+
+```sh
+make -B \
+  MC3_MODEL_PATH=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/taxi_textures_t3x/taxi_textured.mc3m \
+  MC3_WORLD_PATH=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/sd_graph.mc3m \
+  MC3_TAXI_BODY_T3X=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/taxi_textures_t3x/taxi_body.t3x \
+  MC3_TAXI_WHEEL_T3X=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/taxi_textures_t3x/taxi_wheel.t3x \
+  MC3_TAXI_UNDERCAR_T3X=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/taxi_textures_t3x/taxi_undercar.t3x
+```
+
+Result: shader, ARM11 code, ELF, RomFS, and `.3dsx` packaging succeeded. This
+verifies build/package only, not visible rendering, gameplay, or hardware
+performance. No CIA was produced.

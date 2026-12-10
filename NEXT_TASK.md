@@ -4,12 +4,12 @@
 
 - The first bounded geometry candidate is decoded and wired through an experimental runtime path. The same record count/layout was cross-checked in a second vehicle resource (`vp_z28_69`), but neither is yet a semantically validated mesh or playable scene.
 - `tools/convert_dave_mesh.py` finds aligned `0x40/-5/CD` records with four finite position triples and emits position-only `MC3M` quads. It found 30 candidate quads in the 197,680-byte `vp_z28_81` resource.
-- `source/model_asset.c` loads `MC3M` with count, section, bounds, and index checks into linear/GPU buffers. `source/main.c` has a Citro3D player draw path, follow camera, and prototype controls.
-- The generated `romfs/vp_z28_81.mc3m` and current 3DSX are local build outputs. They lack UVs, textures, material assignments, node transforms, world geometry, collisions, and race logic.
+- `source/model_asset.c` now accepts checked MC3M v1/v2 files. The taxi v2 carries UVs, colors, and three material texture batches; the PICA shader and Citro3D path bind local T3X textures.
+- The old `vp_z28_81` candidate remains position-only and unassigned to visible parts. The current local 3DSX instead packages an 808-triangle taxi candidate with UV/color/material data and three local taxi textures, plus graph-derived polygons.
 - The candidate address bias (`0x0A0D1FB0`) was checked across both extracted vehicles: in each, the same 21 of 30 `0x40/-5/CD` records are referenced by aligned words resolving to their headers, plus one reference to an `0x80/-5` payload. Seven referenced groups share the same ordered count/ID sequence (`4/0x14`, `3/0x13`, `3/0x15`, `3/0x10`, `3/0x11`, `5/0x0E`, `5/0x0F`) and target block indices (`2,6,8,11,14,18,23`). Their semantics and `.mesh` assignments remain unknown; nine blocks are unreferenced under this scan, and `0x80`/`0xA0` records still need decoding.
 - `tools/decode_dave_archive.py` now decodes all 13,697 compressed root filenames and selectively extracts entries with raw-DEFLATE decoding and path/bounds checks. This revealed original city assets: `city/sd/sd.graph` and 127 `resources/city/*.psppck` packages, including `sd_dawn_clear.psppck`. The graph and one city package are extracted under the local analysis workspace; no copyrighted asset has been added to version control.
 - The extracted `sd.graph` is a readable 551,783-byte text graph. `tools/inspect_city_graph.py` parses all 2,293 vertices, 35 normals and 2,166 connections with no dangling vertex or graph-node references; it confirms navigation data but not rendered road surfaces. The expanded San Diego dawn/clear PCK is 7,965,616 bytes and its +4 header word is `0x43` (67), with field semantics not yet decoded. Neither has been rendered or loaded by the 3DS runtime.
-- Nothing has been run in an emulator or on Old 3DS hardware. Do not call this a playable game.
+- A SELECT-accessible stress mode is built into the 3DSX: 2,000–30,000 textured synthetic triangles, physics input, frame-time reporting, and free application memory. No emulator or Old 3DS run is available here. Do not call this a playable game or claim target performance.
 
 ## City PCK investigation
 
@@ -19,7 +19,7 @@ The bounded trace now shows that `0x09169DC4` targets point through `0x09169F6C`
 
 ## Highest-priority next action
 
-Queue item 3 is blocked: the archive has no text city meshes; traced San Diego PCK chains lead to candidate texture-shaped payloads without confirmed draw/mesh references; and the 2,091,742-byte stream remains an unclassified ten-byte record array. Do not treat texture candidates or graph edges as rendered road geometry. `notes/FOR_ME.md` records the reference needed to resume. Proceed with item 4: retain the taxi mesh UVs and original PA8 texture data through conversion, then integrate them into the Citro3D model path. The current model loader only accepts positions/indices, so update the interchange format and renderer with bounded counts and host-side tests before rebuilding.
+Queue item 3 now needs PPSSPP ground truth: capture a San Diego road GE draw call and the corresponding local texture dumps, then compare their pixels/layout against the traced `0x091D7008` blocks. Exact Windows PPSSPP steps are in `notes/FOR_ME.md`; keep all dumps outside Git. Item 4 is implemented in the converter/runtime and packaged, but visible rendering is still unverified. A stress-test build is also ready before items 5–7. Next code work is item 6: implement ground and wall collision against synthetic test geometry, with host tests; it does not depend on road decoding. Item 5 remains blocked until item 3 yields confirmed road geometry.
 
 Keep the eventual deliverables gated on the project goal: a genuinely playable, original-content vehicle-and-city scene on Old 3DS. Build both `.3dsx` and `.cia` only after that combined gameplay works and has been runtime-verified; do not claim parity or Old 3DS performance without evidence.
 
@@ -37,18 +37,24 @@ Keep the eventual deliverables gated on the project goal: a genuinely playable, 
 
 ## Active queue
 
-See `notes/QUEUE.md` for current status and `notes/FOR_ME.md` for work that
-requires an Old 3DS. The next code task is to trace city PSPPCK records toward
-one confirmed San Diego road geometry block. The archive has no text road
-meshes, so use bounded binary-package analysis.
+See `notes/QUEUE.md` for current status and `notes/FOR_ME.md` for the PPSSPP
+capture and Old 3DS stress run. Item 3 now needs a PPSSPP San Diego road draw
+call and matching texture dump. The next code task is item 6: add collision
+against synthetic ground/wall geometry with host tests; it does not depend on
+road decoding. Item 5 remains blocked until an original road draw/asset is
+confirmed.
 
 ## Additional original vehicle progress
 
-The local DAVE archive also contains plain-text San Diego traffic vehicle assets under `vehicle/va_taxi_s/`. The taxi `.type` references six high-LOD meshes plus a shadow mesh; `.skel` provides four wheel attachment offsets. `tools/convert_text_mesh.py` parses the observed `Pos/Nrm/Cpv/Tex0/Adj/Mtl` schema and strip winding. `tools/convert_text_vehicle.py` assembles shell, sign and wheels into an MC3M candidate. The untextured software preview is recognizable, but materials, UVs, texture pixels, wheel rotation and runtime output are not integrated yet. It remains a taxi-shaped control vehicle, not a full MC3 player-car selection.
+The local DAVE archive contains plain-text San Diego traffic vehicle assets under `vehicle/va_taxi_s/`. The taxi `.type` references six high-LOD meshes plus a shadow mesh; `.skel` provides wheel offsets. `tools/convert_text_mesh.py` parses `Pos/Nrm/Cpv/Tex0/Adj/Mtl` and strip winding. `tools/convert_text_vehicle.py` assembles the shell, sign, and wheels as an 808-triangle MC3M v2 model with UVs, colors, and three shader-table-mapped texture batches. Full shader effects, normals, wheel animation, and visual runtime confirmation are still missing. It remains a taxi-shaped control vehicle, not a full MC3 player-car selection.
 
 ## Texture decoding progress
 
-The local taxi body `.tex` uses a verified 14-byte PA8 header, 256-entry BGRA palette, and 8-bit pixel indices. `tools/decode_mc3_tex.py` now converts the supported type-14, single-mip layout to PNG with dimension/payload checks. A software preview shows the taxi livery. Runtime `MC3M` still drops UVs and per-material texture bindings, so the texture is not shown in the 3DS renderer yet; next decode needed is the mesh UV/material batching path, then bind decoded textures in Citro3D and verify in emulator/hardware.
+The taxi body, wheel-chrome, and undercar `.tex` files use the supported type-14 PA8 layout. `tools/decode_mc3_tex.py` converts them to checked PNGs; `tex3ds` packages local RGBA8 T3X files. The MC3M v2/Citro3D path now preserves UVs, colors, and texture batches and is part of the latest 3DSX. No emulator or console is available to verify the rendered result.
+
+## Stress test build (2026-12-10)
+
+The current 3DSX has a SELECT mode that draws synthetic textured triangles at 2,000–30,000 in 2,000 increments while applying vehicle physics. The HUD displays instantaneous/smoothed frame time and free application memory. This was built before items 5–7 as requested; hardware readings are pending in `notes/FOR_ME.md`.
 
 ## San Diego PCK structural lead (2026-12-10)
 
