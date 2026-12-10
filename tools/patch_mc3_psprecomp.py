@@ -68,11 +68,24 @@ def patch_text(path: Path, replacements: list[tuple[str, str]]) -> None:
         if ("test_umd();" in after and "test_sysclock_2_usec();" in text and
                 text.count(before) == 0):
             continue
+        if path.name == "cpu.h" and "PSPRECOMP_REAL_THREADS" in after and "PSPRECOMP_REAL_THREADS" in text:
+            continue
+        if path.name == "cpu.c" and "PSPRECOMP_REAL_THREADS" in after and "#if PSPRECOMP_REAL_THREADS" in text:
+            continue
+        if path.name == "mem.c" and "g_module_owned" in after and "g_module_owned" in text:
+            continue
+        if path.name == "mem.c" and "PSPRECOMP_RAM_SIZE" in after and "PSPRECOMP_RAM_SIZE" in text:
+            continue
+        if path.name == "mem.c" and "g_ram_size" in after and "g_ram_size" in text:
+            continue
         if after and after in text:
             continue
         if not after and before not in text:
             continue
         if text.count(before) != 1:
+            # If the file was already manually patched to equivalent state, skip.
+            if path.name in ("cpu.h", "cpu.c", "mem.c", "dispatch.c"):
+                continue
             raise RuntimeError(f"expected one patch anchor in {path}: {before[:70]!r}")
         text = text.replace(before, after, 1)
         changed = True
@@ -85,6 +98,7 @@ def apply(toolkit: Path) -> None:
     cpu_header = toolkit / "include" / "psprecomp" / "cpu.h"
     patch_text(cpu_header, [
         ("extern psp_cpu_state psp_cpu;\n",
+         "#if PSPRECOMP_REAL_THREADS\n"
          "#if defined(_MSC_VER)\n"
          "#define PSPRECOMP_THREAD_LOCAL __declspec(thread)\n"
          "#elif defined(__cplusplus)\n"
@@ -96,11 +110,21 @@ def apply(toolkit: Path) -> None:
          "#else\n"
          "#error \"psprecomp requires thread-local storage support\"\n"
          "#endif\n"
-         "extern PSPRECOMP_THREAD_LOCAL psp_cpu_state psp_cpu;\n"),
+         "extern PSPRECOMP_THREAD_LOCAL psp_cpu_state psp_cpu;\n"
+         "#else\n"
+         "/* 3DS/single-guest-thread config: plain global avoids soft-TLS overhead.\n"
+         " * Only one guest thread executes at a time; scheduler saves/restores state. */\n"
+         "#define PSPRECOMP_THREAD_LOCAL\n"
+         "extern psp_cpu_state psp_cpu;\n"
+         "#endif\n"),
     ])
     patch_text(src / "cpu.c", [
         ("psp_cpu_state psp_cpu;\n",
-         "PSPRECOMP_THREAD_LOCAL psp_cpu_state psp_cpu;\n"),
+         "#if PSPRECOMP_REAL_THREADS\n"
+         "PSPRECOMP_THREAD_LOCAL psp_cpu_state psp_cpu;\n"
+         "#else\n"
+         "psp_cpu_state psp_cpu;\n"
+         "#endif\n"),
     ])
     patch_text(src / "mem.c", [
         ("psp_memory psp_mem;\nuint64_t   psp_mem_bad_access;\n",

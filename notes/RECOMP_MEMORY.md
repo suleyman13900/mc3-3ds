@@ -2,6 +2,29 @@
 
 Updated 2026-12-10 (real full ARM11 link). This replaces the earlier object-sample estimate.
 
+
+## Update (2026-12-10, after TLS fix)
+
+The 39.04 MiB `.text` was primarily ARM soft-TLS overhead from `psp_cpu` being thread-local (`__aeabi_read_tp` per access in generated code; sampled units showed ~56-61% `.text` reduction when `psp_cpu` is a plain global). Fix: `psp_cpu` is thread-local only when `PSPRECOMP_REAL_THREADS=1` (PC), and a plain global when `PSPRECOMP_REAL_THREADS=0` (3DS single-guest-thread config). PC host rebuilt and still runs (labels restored; see note below).
+
+New full ARM11 relink (same script/flags, `PSPRECOMP_REAL_THREADS=0`):
+- `text=17,919,064 data=7,544 bss=2,093,648 dec=20,020,256`
+- `.text 17,905,976 B (17.09 MiB)`, `.bss 2,090,568 B`, `.tbss 3,080 B`, loaded static total **20,020,084 B (19.09 MiB)**
+
+New minimum floor (code-level): 19.09 MiB loaded static + 34.02 MiB PSP RAM/VRAM/scratch + ~3.0 MiB dispatch table (labels still registered) = **~56.1 MiB minimum** before 3DS stacks/heap/graphics/file buffers/OS overhead.
+
+## 80MB budget (do not assume 96MB)
+
+96MB memprobe CIA crashed on the user's Old 3DS XL (Luma dump pointed to HOME Menu data abort write-to-0, not memprobe). Treat 96MB as unsafe/unproven. Use 64MB probe as control, then 80MB probe.
+
+To fit an **80MB** limit with margin, still required:
+- Link/enable function-only dispatch registration for production (no interior-label table growth) => dispatch table floor ~0.77 MiB instead of ~3.0 MiB.
+- Reduce PSP RAM from 32 MiB to 24 MiB only after runtime validation (saves 8 MiB).
+- Re-measure after each reduction with a real ARM link.
+- Keep translated-code shrink as next lever if still tight (`.text` remains 17.09 MiB).
+
+Label no-op experiment: making `psp_register_label()` a no-op broke PC title rendering (captured frame was all black). Labels restored. Any label-removal optimization must preserve indirect-jump correctness.
+
 ## Real full-link measurement (devkitARM, 2026-12-10)
 
 - Toolchain: `C:\msys64\opt\devkitpro\devkitARM\bin\arm-none-eabi-gcc.exe` (devkitARM)

@@ -13,3 +13,6 @@ __pycache__/
 /model.shbin.o
 /model_shbin.h
 /recomp-local/
+
+build-memprobe/
+
