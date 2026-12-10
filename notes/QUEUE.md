@@ -11,11 +11,13 @@ Status: 2026-12-10 (updated)
    persisted in ignored `recomp-local/`. `BOOT.BIN` is relocated to
    `0x08000000`; the PC host starts the module and worker threads. The main
    worker is created at `0x080000BC` with 128 KiB stack and starts successfully.
-   Initial `$k0` setup now works and removes the first write-to-`0x4` fault.
-   Execution advances into second-thread startup, then reports a read at
-   `0x14`; unresolved calls also target address zero. GE reports zero commands
-   and no framebuffer. Next: trace the new fault and unresolved calls until the
-   original code reaches its first GE draw.
+   `$k0` setup removes the first write-to-`0x4` fault. The runtime now treats a
+   zero `$ra` at a guest thread root as a return rather than dispatching to
+   address zero; the run advances through the `gpo1` worker and starts a
+   streamer thread. Another thread is created with entry zero, invalid guest
+   accesses remain, and a null dispatch is traced at `0x08001180`. No GE command
+   or framebuffer was observed. Next: trace the zero-entry thread and null
+   dispatch until original code reaches its first GE draw.
    Gate on the game's own loading screen being drawn by translated code.
 3. **NOT STARTED — 3DS layer.** Begin only after phase 2's PC gate. Use the
    same translated game code with the Citro3D/libctru layer; measure binary

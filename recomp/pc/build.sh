@@ -8,6 +8,9 @@ GENERATED="recomp-local/generated/mc3-relocated"
 OUT="recomp-local/build/pc/mc3-relocated-host"
 mkdir -p "$OUT/runtime" "$OUT/game" "recomp-local/tmp"
 
+PYTHON_BIN="${PYTHON:-python}"
+"$PYTHON_BIN" tools/patch_mc3_psprecomp.py "$TOOLKIT"
+
 if [[ ! -f "$GENERATED/mc3_register.c" ]]; then
     echo "Missing relocated output; run tools/emit_mc3_recomp.sh first." >&2
     exit 2
@@ -43,7 +46,7 @@ compile_game_unit() {
     source="$1"
     object="$OUT/game/$(basename "${source%.c}").obj"
     local trace_flags=()
-    if [[ "${PSPRECOMP_TRACE_STARTUP:-0}" == 1 && "$source" == *mc3_funcs_000.c ]]; then
+    if [[ "${PSPRECOMP_TRACE_STARTUP:-0}" == 1 && ( "$source" == *mc3_funcs_000.c || "$source" == *mc3_funcs_372.c ) ]]; then
         trace_flags=(-DPSPRECOMP_TRACE)
     fi
     gcc "${CFLAGS[@]}" "${trace_flags[@]}" -I"$GENERATED" -O2 -c "$source" -o "$object"

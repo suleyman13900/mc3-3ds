@@ -84,6 +84,7 @@ int main(int argc, char **argv) {
     psp_hle_init();
     psp_trace_watch(0x080000BCu, trace_startup_registers);
     psp_trace_watch_add(0x0800012Cu, trace_startup_registers);
+    psp_trace_watch_add(0x08344CDCu, trace_startup_registers);
     psp_trace_watch_add(0x0838CCCCu, trace_startup_registers);
     psp_trace_watch_add(0x0800016Cu, trace_startup_registers);
     psp_io_set_root(argv[2]);
