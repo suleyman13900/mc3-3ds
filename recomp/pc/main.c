@@ -152,7 +152,12 @@ int main(int argc, char **argv) {
             (unsigned long long)psp_io_bytes_read());
     psp_threadman_dump(stderr);
     psp_hle_dump_counts(stderr, 40);
-    if (psp_display_capture(capture_path) == 0)
+    int capture_result = psp_display_capture(capture_path);
+    if (getenv("PSPRECOMP_TRACE_DISPLAY"))
+        fprintf(stderr, "display: final addr=0x%08X vblanks=%llu capture_result=%d\n",
+                psp_display_framebuffer(),
+                (unsigned long long)psp_display_vblanks(), capture_result);
+    if (capture_result == 0)
         fprintf(stderr, "captured framebuffer: %s\n", capture_path);
     else
         fprintf(stderr, "no display framebuffer available\n");

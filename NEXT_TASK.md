@@ -24,28 +24,32 @@
 1. PPSSPP confirms UMD `st_private[0]` is the starting LBN and block-device
    seeks/reads use 2048-byte sectors. The local raw-image HLE parses ISO9660
    extents for stat and supports both 32-bit and 64-bit seek entry points.
-2. The synthetic sector test now checks `SEEK_SET`, `SEEK_CUR`, and `SEEK_END`
-   for both seek widths, and checks that one sector transfers 2048 guest bytes.
-   The full toolkit CTest run passed 26/27; only the pre-existing VFPU test
-   failed. The targeted `io_open` CTest passed after the expanded sector tests.
-   The repository Python suite passes 18/18.
+2. The synthetic sector test covers `SEEK_SET`, `SEEK_CUR`, and `SEEK_END` for
+   both seek widths and verifies a 2048-byte guest transfer. Targeted `io_open`
+   CTest passes; full toolkit CTest passes 26/27, with the independent VFPU
+   suite still failing. The repository Python suite passes 18/18.
 3. The local registry emitter produces 28,516 function registrations plus
-   92,497 interior-label registrations. `tools/split_mc3_register.py` keeps all
-   121,013 registrations in 31 compiler-sized units. The host build succeeded;
-   a second no-change build invoked GCC zero times and changed no build outputs.
-4. A 45-second ISO-backed host run reports `pspasset.dat` LBN 25728. The first
-   raw-sector buffer begins `44617665...` (`Dave`); subsequent reads include
-   108 sectors at 25729, 75 at 25837, and 4-sector reads through LBN 262403.
-   The trace contains 583 read calls. It did not reach expected final sector
-   565207 before timeout. No `0x08053A40` loop event or framebuffer/GE output
-   was observed in this run, so whether the earlier loop is gone remains
-   unverified. The run still logs an untranslated VFPU instruction at
-   `0x08047AA4`.
-5. No build or host process is left running. Next capture a bounded/lightweight
-   startup trace around the VFPU trap and asset handler, then verify the final
-   sector probe and first GE command. Do not fake HLE results. Keep 3DS work,
-   packaging, and performance claims gated on seeing the game's own loading
-   screen on PC; no Old 3DS run is claimed.
+   92,497 interior-label registrations. The splitter preserves all 121,013 in
+   31 compiler-sized units. The host build succeeded; a second no-change build
+   invoked GCC zero times and changed no build outputs.
+4. A 45-second ISO-backed run reports `pspasset.dat` LBN 25728; the raw buffer
+   begins `44617665...` (`Dave`). A verbose read run logged 583 calls through
+   sector 262403, but not expected last-file sector 565207. The later low-noise
+   run completed, loaded title-menu resources, and executed 27 GE lists with
+   103,027 commands and 7,865,808 pixels written. The old immediate startup
+   loop no longer blocks this run: execution proceeds through menu resources to
+   the title image. `sceDisplaySetFrameBuf` accepted `0x04000000` and rejected
+   three `0xCDCDCDCD` addresses with PSP invalid-pointer error `0x80000103`.
+   The captured 480×272 PPM visibly contains the original Midnight Club 3 DUB
+   Edition logo and Rockstar copyright. The capture used a relative output path;
+   an earlier attempt with an unresolved absolute short path failed to create
+   the file.
+5. Current gate: original title/logo rendering on PC is verified, but menu
+   interaction, full gameplay, sector 565207, and Old 3DS execution/performance
+   are not. Next investigate the untranslated VFPU operations and confirm
+   expected PSPSDK semantics before implementing them; then test title/menu
+   progression. Keep assets local and do not claim playability or hardware
+   performance.
 
 ## Recompilation project checkpoint (2026-12-10)
 

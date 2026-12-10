@@ -7,25 +7,29 @@ Status: 2026-12-10 (updated after UMD sector and registry-build validation)
 1. **DONE — Research.** Comparison and recommendation are in
    `notes/RECOMP_PLAN.md`. MKW-3DS is recorded as a native recreation, not a
    recompilation precedent.
-2. **BLOCKED — PC recompile.** The pinned toolkit/generated source remain in
-   ignored `recomp-local/`; `BOOT.BIN` is relocated at `0x08000000`. The
+2. **IN PROGRESS — PC recompile.** The pinned toolkit/generated source remain
+   in ignored `recomp-local/`; `BOOT.BIN` is relocated at `0x08000000`. The
    runtime has per-host-thread PSP CPU state, full per-guest-thread register
    snapshots, and ready-thread ordering by priority then sequence. The
-   `sceKernelSysClock2USec` NID is implemented and tested. Raw UMD image reads
-   and seeks use 2048-byte sectors, and ISO9660 stat reports
-   `pspasset.dat` LBN 25728. The synthetic I/O CTest checks 32/64-bit
-   `SEEK_SET`, `SEEK_CUR`, and `SEEK_END`, plus a full 2048-byte guest transfer.
-   The repository Python suite passes 18/18; full toolkit CTest passes 26/27,
-   with the independent VFPU test failing. A split/incremental PC build retains
-   28,516 function registrations and 92,497 interior labels across 31 shards;
-   a no-change second invocation ran no compiler and changed no build outputs.
-   The 45-second ISO-backed run read the DAVE header at sector 25728 and
-   proceeded through hundreds of sector reads up to sector 262403, but timed
-   out before the expected last-file sector 565207. That run did not observe
-   the old `0x08053A40` loop, but did not prove it gone; no GE command or
-   framebuffer/loading screen is verified. An untranslated VFPU instruction
-   at `0x08047AA4` is a current lead. Do not begin the 3DS layer until
-   translated game code draws its own loading screen.
+   `sceKernelSysClock2USec` NID is implemented and tested. Raw UMD reads/seeks
+   use 2048-byte sectors; ISO9660 stat reports `pspasset.dat` LBN 25728. The
+   synthetic I/O CTest covers 32/64-bit `SEEK_SET`, `SEEK_CUR`, and `SEEK_END`
+   and a full-sector guest transfer. Python passes 18/18; full toolkit CTest
+   passes 26/27, with the independent VFPU test failing. A split/incremental
+   build preserves 28,516 function registrations and 92,497 interior labels in
+   31 shards; the no-change second invocation ran no compiler.
+
+   The verbose ISO run read through sector 262403 but did not reach expected
+   final-file sector 565207. The low-noise run progressed beyond the previous
+   `0x08053A40` startup failure path into title-menu resources, executed 27 GE
+   lists (103,027 commands), and wrote 7,865,808 pixels. A captured 480×272
+   frame visibly shows the original Midnight Club 3 DUB Edition logo and
+   Rockstar copyright. PPSSPP-grounded `sceDisplaySetFrameBuf` validation now
+   rejects three invalid `0xCDCDCDCD` addresses without overwriting the valid
+   framebuffer. This verifies initial original title rendering on PC, not
+   gameplay, title-menu interaction, Old 3DS fit, or performance. The VFPU trap
+   at `0x08047AA4` remains a likely startup blocker. Continue PC work from that
+   issue; no playability claim is warranted.
 
 **mc3port research:** `MC3PORT_RESEARCH.md`, `COMPATIBILITY_MATRIX.md` and
 `REUSABLE_COMPONENTS.md` document the Xbox/PSP boundaries. The DAVE

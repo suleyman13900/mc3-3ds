@@ -1331,6 +1331,45 @@ def apply(toolkit: Path) -> None:
          "                         psp_cpu.r[PSP_REG_GP], psp_cpu.r[PSP_REG_SP]);\n"),
     ])
 
+    display = src / "hle" / "display.c"
+    patch_text(display, [
+        ("#include <string.h>\n",
+         "#include <string.h>\n#include <stdlib.h>\n"),
+        ("#include <stdlib.h>\n",
+         "#include <stdlib.h>\n#include \"psprecomp/mem.h\"\n"),
+        ("    g_fb_addr   = psp_arg(0);\n"
+         "    g_fb_width  = psp_arg(1);\n"
+         "    g_fb_format = psp_arg(2);\n"
+         "    if (!g_fb_width) g_fb_width = 512;\n"
+         "    psp_ret(SCE_KERNEL_ERROR_OK);\n",
+         "    uint32_t addr = psp_arg(0), width = psp_arg(1), format = psp_arg(2);\n"
+         "    uint32_t sync = psp_arg(3);\n"
+         "    uint32_t error = 0;\n"
+         "    if (sync > 1) error = 0x80000107u;\n"
+         "    else if ((addr && !psp_mem_ptr(addr, 1)) || (addr & 0xFu)) error = 0x80000103u;\n"
+         "    else if ((width & 0x3Fu) || (!width && addr)) error = 0x80000104u;\n"
+         "    else if (format > PSP_DISPLAY_PIXEL_FORMAT_8888) error = 0x80000108u;\n"
+         "    if (!error && addr) {\n"
+         "        uint64_t bytes = (uint64_t)width * PSP_SCREEN_H * (format == PSP_DISPLAY_PIXEL_FORMAT_8888 ? 4u : 2u);\n"
+         "        if (bytes > UINT32_MAX || !psp_mem_ptr(addr, (uint32_t)bytes)) error = 0x80000103u;\n"
+         "    }\n"
+         "    if (error) {\n"
+         "        if (getenv(\"PSPRECOMP_TRACE_DISPLAY\"))\n"
+         "            fprintf(stderr, \"display: rejected SetFrameBuf addr=0x%08X width=%u format=%u sync=%u error=0x%08X pc=%08X ra=%08X\\n\",\n"
+         "                    addr, width, format, sync, error, psp_cpu.pc, psp_cpu.r[PSP_REG_RA]);\n"
+         "        psp_ret(error);\n"
+         "        return;\n"
+         "    }\n"
+         "    g_fb_addr = addr;\n"
+         "    g_fb_width = width;\n"
+         "    g_fb_format = format;\n"
+         "    if (getenv(\"PSPRECOMP_TRACE_DISPLAY\"))\n"
+         "        fprintf(stderr, \"display: SetFrameBuf accepted addr=0x%08X width=%u format=%u sync=%u pc=%08X ra=%08X\\n\",\n"
+         "                g_fb_addr, g_fb_width, g_fb_format, sync, psp_cpu.pc, psp_cpu.r[PSP_REG_RA]);\n"
+         "    if (!g_fb_width) g_fb_width = 512;\n"
+         "    psp_ret(SCE_KERNEL_ERROR_OK);\n"),
+    ])
+
 
 def main() -> int:
     parser = argparse.ArgumentParser()
