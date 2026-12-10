@@ -1,5 +1,20 @@
 # Items requiring hands-on help
 
+## Run the current 3DSX build (items 4, 4a, and 6)
+
+1. Copy `mc3-3ds\mc3-3ds.3dsx` from the project folder to
+   `SD:\3ds\mc3-3ds.3dsx`. The taxi, textures, graph data, and stress assets
+   are packaged in the 3DSX RomFS; do not copy any game files separately.
+2. Put the SD card in the modded Old 3DS XL, open the Homebrew Launcher using
+   your installed entrypoint, and launch **mc3-3ds** from its app list.
+3. Controls: **A** accelerate, **B** brake/reverse, Circle Pad steer, **R**
+   handbrake, **SELECT** enter/leave stress mode, **UP/DOWN** change its
+   triangle level, and **START** exit.
+4. Report whether it starts or crashes, whether the taxi textures render with
+   correct orientation, and for each stress level (2,000–30,000) report the
+   displayed frame/average time and free application memory after 10 seconds.
+   Exercise the controls while measuring.
+
 ## PPSSPP road draw and texture capture (queue item 3)
 
 Use the Windows desktop PPSSPP build and the local `ULUS10021` copy. Keep all

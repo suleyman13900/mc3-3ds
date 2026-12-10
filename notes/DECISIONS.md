@@ -161,6 +161,45 @@
   succeeded; output was 516,124 bytes. No CIA was produced and no emulator or
   Old 3DS runtime check was performed.
 
+## 2026-12-10 — Clean console build verification
+
+- After `make clean`, `make test` passed the host vehicle/collision assertions
+  and all 12 Python tests. A second `make clean` preceded the forced build below.
+- Exact clean-test/build command (same MSYS2 environment exports as above):
+
+  ```sh
+  make clean
+  make test
+  make clean
+  make -B \
+    MC3_MODEL_PATH=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/taxi_textures_t3x/taxi_textured.mc3m \
+    MC3_WORLD_PATH=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/sd_graph.mc3m \
+    MC3_TAXI_BODY_T3X=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/taxi_textures_t3x/taxi_body.t3x \
+    MC3_TAXI_WHEEL_T3X=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/taxi_textures_t3x/taxi_wheel.t3x \
+    MC3_TAXI_UNDERCAR_T3X=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/taxi_textures_t3x/taxi_undercar.t3x
+  ```
+
+- `3dsxtool` completed with `--romfs=romfs`, producing a 516,124-byte
+  `mc3-3ds.3dsx`. SHA-256 checks confirmed each of the five local `romfs/`
+  files exactly matches its local converted input. A byte scan of the built
+  3DSX found the complete payload bytes for all five files, confirming they
+  are embedded:
+
+  | Embedded file | Bytes | Offset in 3DSX |
+  |---|---:|---:|
+  | `player_car.mc3m` | 92,208 | 197,192 |
+  | `sd_city_graph.mc3m` | 142,644 | 289,400 |
+  | `taxi_body.t3x` | 16,405 | 432,044 |
+  | `taxi_wheel.t3x` | 32,789 | 481,244 |
+  | `taxi_undercar.t3x` | 32,789 | 448,452 |
+
+- No Citra, Azahar, or Lime3DS executable was found on PATH, in common
+  installation/start-menu locations, Downloads/Desktop, uninstall records, or
+  running processes. Rendering was therefore not emulator-tested. Emulator
+  performance must not be used as an Old 3DS performance result.
+- Build output remains local/ignored; no game asset or 3DSX was staged or
+  committed. No CIA was produced.
+
 ### Exact verification commands
 
 From the project directory:
