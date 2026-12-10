@@ -97,3 +97,7 @@ The separate real-thread toolkit build exists, but its CTest `hle` and
 `scheduler` cases failed and its thread-lifecycle tests hung. Next PC task:
 trace the exact create/start return values and thread entry PC, then make one
 minimal worker execute before attempting GE again. Do not start the 3DS port.
+
+## HLE argument race follow-up (2026-12-10)
+
+Rebuilt the active real-thread `runtime/threadman.obj` archive member with temporary diagnostics and ran `mc3_pc_host_debug_create.exe` against the local read-only game tree. `psp_hle_call` logs the second `sceKernelCreateThread` guest arguments as `a0=0x083A5230`, `a1=0x082B5AB8`, `a2=0x15`, and `a3=0x400`; the first statements in `hle_CreateThread` read zero for every argument. The same run correctly snapshots the initial main-worker and `gpo1` thread arguments, then starts the `streamer` thread. Thus the callsite values are correct before handler entry, while the HLE handler sees a clobbered global register file. This is evidence for an HLE/thread scheduling race, not a bad guest callsite. The resulting entry-zero thread and null dispatch at `0x08001180` remain; GE list/command/framebuffer counters are still zero. Next change the runtime boundary so one guest CPU context cannot be switched between the syscall trace and HLE handler, then rerun and trace the next failure. No PPSSPP runtime, emulator, or 3DS observation was made.

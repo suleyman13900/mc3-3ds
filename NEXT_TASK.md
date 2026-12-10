@@ -24,6 +24,14 @@
   command or framebuffer was observed. Trace the zero-entry thread and this
   dispatch before pursuing the first GE draw. Do not start 3DS
   recompilation until translated code draws the game's own loading screen.
+- A follow-up instrumented run captured the second `sceKernelCreateThread`
+  boundary: `psp_hle_call` logs the expected guest registers (`a0=0x083A5230`,
+  `a1=0x082B5AB8`, priority `0x15`, stack `0x400`), but `hle_CreateThread`
+  immediately snapshots all zeros. This points to a shared `psp_cpu`/host
+  thread scheduling race across HLE dispatch. The first worker and `gpo1`
+  still start, but the second entry is recorded as zero; no GE draw is reached.
+  Next serialize or otherwise preserve CPU state across HLE entry and handler,
+  then rerun before interpreting the null dispatch at `0x08001180`.
 - The phase gate and test evidence are strict: compiled is not run; a black
   screen or native substitute is not the game's loading screen. The PC
   recompiled code has run through worker startup but has not reached GE output.
