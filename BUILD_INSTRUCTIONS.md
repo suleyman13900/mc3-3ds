@@ -48,15 +48,18 @@ make \
 On this Windows setup, set `PYTHON` to the installed Python executable when
 running `make test`; MSYS2 does not provide `python3`. The resulting `.3dsx`
 includes the textured taxi and graph-derived polygons. The graph is navigation
-data, not a decoded road mesh.
+data, not a decoded road mesh. Original road/building collision and race logic
+are absent.
 
 Press **SELECT** to enter the Old 3DS stress mode. **UP/DOWN** selects 2,000
 through 30,000 textured test triangles in 2,000-triangle steps. A follow camera
-tracks the physics-controlled taxi over synthetic ground geometry. The bottom
-screen reports frame time and free application memory. **SELECT** returns to
-the prototype. No emulator or Old 3DS run has verified this mode yet.
+tracks the physics-controlled taxi over synthetic ground geometry. The runtime
+also applies gravity/ground contact and sliding collision at four invisible
+synthetic arena walls around the spawn; these are not city collision surfaces.
+The bottom screen reports frame time and free application memory. **SELECT**
+returns to the prototype. No emulator or Old 3DS run has verified these systems.
 
 The `.3dsx` build verifies compilation and packaging, not runtime behavior.
-There is no playable port yet: original city road meshes, collision, race logic,
-and Old 3DS performance remain unverified. Do not make a release CIA until
+There is no playable port yet: original city road meshes and collision, race
+logic, and Old 3DS performance remain unverified. Do not make a release CIA until
 original content and gameplay work together and are runtime-tested.

@@ -7,6 +7,8 @@ typedef struct {
     float heading;     /* radians, wrapped to [-pi, pi] */
     float x;
     float z;
+    float height;
+    float vertical_speed;
 } VehicleState;
 
 typedef struct {

@@ -2,12 +2,13 @@
 
 ## Current prototype
 
-- `source/vehicle_physics.[ch]`: platform-independent, approximate 2D vehicle motion model.
-- `source/main.c`: 3DS input and text telemetry harness; Circle Pad steers, A accelerates, B brakes, R applies handbrake, START exits.
-- `tests/test_vehicle_physics.c`: host-side deterministic checks for acceleration, braking, turning, sliding, bounded speed and invalid time steps.
+- `source/vehicle_physics.[ch]`: platform-independent, approximate horizontal vehicle motion model.
+- `source/vehicle_collision.[ch]`: platform-independent gravity/ground response and sliding collision against a synthetic axis-aligned box arena.
+- `source/main.c`: experimental 3DS asset renderer, follow camera, input, and telemetry; Circle Pad steers, A accelerates, B brakes, R applies handbrake, SELECT toggles stress mode, START exits.
+- `tests/test_vehicle_physics.c`: host-side deterministic checks for vehicle motion, ground settling, wall stopping/sliding, and invalid collision input.
 - `tools/`: read-only PSP inspection and bounded archive research utilities.
 
-The current executable is a physics test harness, not a game. It loads no original assets and has no road, camera, collision world, opponent, race, or progression implementation.
+The current executable loads a candidate original San Diego taxi, local textures, and graph-derived polygons; these have not been visually runtime-verified. Synthetic collision bounds are not city collision, and there is no confirmed road surface, opponent, race, or progression implementation.
 
 ## Intended direction
 

@@ -5,7 +5,7 @@ Nintendo 3DS family. This project does not run or recompile the PSP executable.
 
 ## Current status
 
-The native runtime now loads an experimental vehicle-geometry candidate and a local MC3M scene asset converted from original San Diego city graph polygons. It offers direct acceleration, braking, steering, and handbrake controls. The vehicle mesh semantics are unverified, and the graph polygons are only a small portion of the city data: there are no decoded city PCK buildings/road surfaces, textures, collision, traffic, opponents, or race loop. The combined 3DSX compiles, but has not been run in an emulator or on an Old 3DS. This is not yet a playable game or a performance/parity claim.
+The native runtime loads an experimental original San Diego taxi model with local textures and a scene asset converted from San Diego graph polygons. It offers acceleration, braking, steering, handbrake, a follow camera, a synthetic textured-triangle stress mode, and host-verified gravity/ground plus box-wall collision. Vehicle mesh semantics and visible rendering remain unverified; the graph polygons are only a small portion of the city data. There are no decoded city PCK buildings/road surfaces, original city collision, traffic, opponents, or race loop. The 3DSX compiles but has not been run in an emulator or on an Old 3DS. This is not a playable game or a performance/parity claim.
 
 The local dump has been identified as a PSP UMD layout. Its ISO9660 primary
 volume descriptor is at sector 16. The extracted `BOOT.BIN` begins with an
@@ -88,4 +88,4 @@ path and write only to a separate output directory.
 
 ## Current original-asset progress
 
-The prototype now has a conversion path for a local San Diego taxi assembled from original DAVE `.mesh`, `.type` and `.skel` files. Its position geometry can replace the unverified vehicle candidate in the experimental runtime build. This still lacks texture/shader rendering, full city world geometry, collision, traffic AI, race logic, and Old 3DS runtime verification; it is not a playable MC3 port.
+The prototype has a conversion path for a local San Diego taxi assembled from original DAVE `.mesh`, `.type` and `.skel` files, including UV/color/material batches and local texture conversion. Full shader effects, normals, wheel animation, full city world geometry, original city collision, traffic AI, race logic, and Old 3DS runtime verification are still missing; it is not a playable MC3 port.

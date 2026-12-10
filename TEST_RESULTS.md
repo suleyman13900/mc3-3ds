@@ -4,14 +4,15 @@ Updated 2026-12-10.
 
 | Test | Result | Scope |
 |---|---|---|
-| Vehicle-physics host assertions (`make test`) | PASS | Approximate prototype equations only; not MC3 physics |
+| Vehicle-physics and collision host assertions (`make test`) | PASS | Approximate prototype equations and synthetic box collision only; not MC3 physics or city collision |
 | Candidate quad decoder unit tests | PASS | 2 synthetic format cases; not semantic source-format validation |
 | Candidate vehicle conversion | PASS | 30 candidate position quads / 60 triangles emitted; hierarchy/transform/material correspondence unverified |
 | Earlier native build | PASS | Prior source compilation/link and 3DSX packaging; not runtime validation |
 | Combined vehicle-candidate + San Diego graph 3DSX build | PASS | Compiled/linked and packaged both local MC3M assets; no emulator or hardware render was performed |
-| Original San Diego taxi mesh conversion | PASS WITH LIMITATIONS | Parsed six high-LOD parts (shell, sign, four wheels), applied `.skel` offsets, expanded 138 strips to 808 triangles, and validated 54,992-byte MC3M output; UVs/textures/normals/material shaders are omitted |
+| Original San Diego taxi mesh conversion | PASS WITH LIMITATIONS | Parsed six high-LOD parts (shell, sign, four wheels), applied `.skel` offsets, expanded 138 strips to 808 triangles, and validated MC3M v2 with UV/color data and three material batches; full shader effects/normals/wheel animation are omitted |
 | Taxi geometry software preview | PASS WITH LIMITATIONS | Recognizable original taxi shell and wheel placements in local 3D raster previews; this does not use Citro3D or verify the 3DS renderer |
-| Latest taxi + San Diego graph 3DSX build | PASS | devkitARM compile/link and 3dsxtool RomFS packaging succeeded; 3DSX is 384,268 bytes, RomFS car is 54,992 bytes, graph is 142,644 bytes |
+| Latest taxi + San Diego graph + synthetic collision 3DSX build | PASS | devkitARM compiled/linked the collision module and 3dsxtool packaged local RomFS; 3DSX is 516,124 bytes; no emulator or hardware render was performed |
+| Synthetic ground and wall collision | PASS | Host assertions cover gravity/ground settling, outward wall stop, inward slide, Z-wall stop, and invalid input; runtime bounds remain invisible test geometry |
 | CIA-to-NCSD conversion check | PASS | Packaging structure only |
 | `vp_z28_81` bounded extraction and candidate conversion | PASS WITH FORMAT CAVEAT | 197,680-byte original resource; 30 candidate quads converted, mesh/hierarchy meaning unverified |
 | Cross-vehicle candidate conversion (`vp_z28_69`) | PASS WITH FORMAT CAVEAT | Separate 211,648-byte resource yielded the same 30 candidate quads |
@@ -21,8 +22,8 @@ Updated 2026-12-10.
 | Recursive extracted `PSP_GAME` inventory | PASS | 197 files; 1,615,087,013 bytes; path/size manifest: `ASSET_INVENTORY.csv` |
 | Full `pspasset.dat` read | PASS | 1,104,855,040 bytes read to EOF; SHA-256 `e997fb5529ff84ebdb7166bfbf65f3c014c1517013155f996b66b2d4e2b1c1e0` |
 | DAVE root archive decode | PASS | Decoded all 13,697 filenames and selectively extracted entries with raw-DEFLATE size and range checks |
-| Citro3D device render test | NOT RUN | The original taxi mesh has a software preview only; the graph asset is packaged but not run through the 3DS renderer |
+| Citro3D device render test | NOT RUN | The original taxi mesh has a software preview only; neither taxi textures nor graph asset have been visually verified through the 3DS renderer |
 | Emulator test | NOT RUN | No Azahar/Citra executable was found in the command path or common install locations; the 3DSX has not been run |
 | Old 3DS hardware test | NOT RUN | No hardware run/performance evidence |
-| Taxi PA8 texture decoder | PASS WITH LIMITATIONS | Decoded the original 64×64 `va_taxi_s.tex` (type 14, one mip, 256-entry palette) to a coherent livery PNG; this is offline asset validation, not in-game texture rendering |
-| PA8 decoder scope check | PASS | Also decoded the original 128×64 undercarriage and wheel textures; confirmed a type-16 proxy is rejected rather than misread as PA8 |
+| Taxi PA8 texture decoder | PASS WITH LIMITATIONS | Decoded the original 64ï¿½64 `va_taxi_s.tex` (type 14, one mip, 256-entry palette) to a coherent livery PNG; this is offline asset validation, not in-game texture rendering |
+| PA8 decoder scope check | PASS | Also decoded the original 128ï¿½64 undercarriage and wheel textures; confirmed a type-16 proxy is rejected rather than misread as PA8 |

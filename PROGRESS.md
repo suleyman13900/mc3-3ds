@@ -30,7 +30,7 @@ Updated: 2026-12-10
 - Host physics assertions and two MC3M conversion tests pass.
 - The 3DSX compiled and packaged the vehicle candidate and converted San Diego graph polygons. It has not been run in an emulator or on hardware.
 - Hardware status: NOT VERIFIED. No emulator run, Old 3DS frame-time, or memory measurements.
-- Outstanding: prove vehicle mesh/hierarchy correspondence; decode city PCK buildings/roads and textures; add collision and race logic; verify the combined scene on emulator and Old 3DS.
+- Outstanding: prove vehicle mesh/hierarchy correspondence; decode city PCK buildings/roads and textures; add race logic and real city collision; verify the combined scene on emulator and Old 3DS.
 - The city-record probe now follows descriptor targets through bounded `+0x0C` links into reciprocal `0x091D7008` blocks. Across nine San Diego packages, 768 unique blocks consistently point back to 768 owner records; these are structural links, not confirmed mesh or draw data. A 64x64 palette/index interpretation of one block is only a local texture hypothesis. The two converter tests and two new synthetic city-trace tests pass.
 - The trace now identifies a repeated payload-layout candidate in 677/768 blocks per San Diego variant: a 64-byte region at `+0x20`, an offset field at `+0x64`, and remaining payload sizes consistent with 4-bit indices and power-of-two pixel counts. Counts repeat across nine time/weather variants. Experimental pixels were previewed, but the official format and texture identity are not confirmed; palette channels, nibble order, dimensions, and swizzling are unresolved. The other 91 blocks remain unclassified.
 - Temporary previews of four candidate payload sizes under both palette-channel and nibble-order interpretations showed repeated surface-like patterns. This supports investigating indexed images but is not a verified format or material mapping. The CLI now also reports the size distribution of the 91 nonmatching blocks to guide their separate analysis.
@@ -55,7 +55,7 @@ Updated: 2026-12-10
 
 ## Overall project
 
-**Not playable.** The current build packages candidate vehicle geometry and polygons derived from original San Diego graph nodes, but neither has been runtime-rendered. The city PCK buildings/roads, collision, traffic, and race loop are absent. Packaging is not gameplay validation.
+**Not playable.** The current build packages candidate vehicle geometry and polygons derived from original San Diego graph nodes, but visible rendering has not been runtime-verified. Synthetic ground and box-wall collision now exists, but city geometry collision, traffic, and race logic are absent. Packaging is not gameplay validation.
 
 ## Prototype acceptance gate
 
@@ -77,4 +77,11 @@ A build is not a playable prototype until original MC3 assets are visibly used, 
 
 ## Latest native build
 
-The current 3DSX packages the original San Diego taxi high-LOD shell, sign, and four wheels (808 textured MC3M v2 triangles), three local taxi T3X textures, the San Diego graph polygons, and the optional synthetic stress scene. The forced build produced a 515,208-byte 3DSX; compilation and RomFS packaging are verified, but no emulator or Old 3DS run was performed. The port is still not playable.
+The current 3DSX packages the original San Diego taxi high-LOD shell, sign, and four wheels (808 textured MC3M v2 triangles), three local taxi T3X textures, the San Diego graph polygons, the optional synthetic stress scene, and synthetic collision logic. The latest forced build produced a 516,124-byte 3DSX; compilation and RomFS packaging are verified, but no emulator or Old 3DS run was performed. The port is still not playable.
+
+## Synthetic collision milestone
+
+- Added a platform-independent collision step with gravity/ground contact and sliding response at the four sides of a bounded box arena. The runtime keeps the player inside synthetic bounds centered around the initial San Diego graph location and applies vertical height to the taxi and follow camera.
+- Host tests cover falling onto/remaining on the ground, stopping at an outward wall, preserving inward wall motion, Z-wall collision, and rejection of invalid worlds/timesteps.
+- `make test` passes the host assertions and all 12 Python tests. A forced ARM11 build links the new collision module and packages the local 3DSX. No emulator or Old 3DS runtime check was performed.
+- The test bounds are not visible and are not derived from city collision. They are a prototype/test harness only; original road/building collision and a race loop remain outstanding.

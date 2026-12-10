@@ -47,6 +47,9 @@ $(BUILD)/main.o: source/main.c model_shbin.h | $(BUILD)
 $(BUILD)/vehicle_physics.o: source/vehicle_physics.c source/vehicle_physics.h | $(BUILD)
 	$(CC) $(CFLAGS) -MMD -MP -MF "$(BUILD)/vehicle_physics.d" -c "$<" -o "$@"
 
+$(BUILD)/vehicle_collision.o: source/vehicle_collision.c source/vehicle_collision.h source/vehicle_physics.h | $(BUILD)
+	$(CC) $(CFLAGS) -MMD -MP -MF "$(BUILD)/vehicle_collision.d" -c "$<" -o "$@"
+
 $(BUILD)/model_asset.o: source/model_asset.c source/model_asset.h | $(BUILD)
 	$(CC) $(CFLAGS) -I"$(CTRULIB)/include" -Isource -MMD -MP -MF "$(BUILD)/model_asset.d" -c "$<" -o "$@"
 
@@ -81,14 +84,14 @@ $(ROMFS_TAXI_UNDERCAR): | $(ROMFS)
 	@test -f "$(MC3_TAXI_UNDERCAR_T3X)" || { echo "Taxi undercar T3X not found: $(MC3_TAXI_UNDERCAR_T3X)"; exit 1; }
 	cp "$(MC3_TAXI_UNDERCAR_T3X)" "$@"
 
-$(BUILD)/test_vehicle_physics: tests/test_vehicle_physics.c source/vehicle_physics.c source/vehicle_physics.h | $(BUILD)
-	PATH="/ucrt64/bin:$$PATH" $(HOSTCC) -std=c99 -Wall -Wextra -Werror -O2 "$<" source/vehicle_physics.c -lm -o "$@"
+$(BUILD)/test_vehicle_physics: tests/test_vehicle_physics.c source/vehicle_physics.c source/vehicle_physics.h source/vehicle_collision.c source/vehicle_collision.h | $(BUILD)
+	PATH="/ucrt64/bin:$$PATH" $(HOSTCC) -std=c99 -Wall -Wextra -Werror -O2 "$<" source/vehicle_physics.c source/vehicle_collision.c -lm -o "$@"
 
 test: $(BUILD)/test_vehicle_physics
 	PATH="/ucrt64/bin:$$PATH" "./$(BUILD)/test_vehicle_physics"
 	$(PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
 
-$(TARGET).elf: $(BUILD)/main.o $(BUILD)/vehicle_physics.o $(BUILD)/model_asset.o model.shbin.o
+$(TARGET).elf: $(BUILD)/main.o $(BUILD)/vehicle_physics.o $(BUILD)/vehicle_collision.o $(BUILD)/model_asset.o model.shbin.o
 	$(CC) $(LDFLAGS) -L"$(CTRULIB)/lib" -o "$@" $(filter %.o,$^) $(LIBS)
 
 $(TARGET).smdh:
@@ -103,4 +106,4 @@ $(TARGET).cia: $(TARGET).elf $(TARGET).smdh build-cia.rsf
 clean:
 	rm -rf "$(BUILD)" "$(TARGET).elf" "$(TARGET).map" "$(TARGET).3dsx" "$(TARGET).smdh" "$(TARGET).cia" "model.shbin" "model.shbin.o" "model_shbin.h"
 
--include $(BUILD)/main.d $(BUILD)/vehicle_physics.d $(BUILD)/model_asset.d
+-include $(BUILD)/main.d $(BUILD)/vehicle_physics.d $(BUILD)/vehicle_collision.d $(BUILD)/model_asset.d

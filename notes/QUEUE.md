@@ -25,9 +25,12 @@ Status: 2026-12-10 (updated)
 5. **BLOCKED BY ITEM 3** — Put the taxi and a confirmed original road block
    into one scene with a follow camera. Do not substitute graph edges or
    texture-shaped PCK blocks for decoded road geometry.
-6. **PENDING; ROAD NOT REQUIRED** — Add ground and wall collision using
-   synthetic test geometry, with host tests. This item is independent of city
-   PCK decoding.
+6. **IMPLEMENTED; HOST-VERIFIED** — Added ground contact with gravity and
+   sliding collision against four synthetic axis-aligned arena walls. The
+   runtime uses a bounded test arena around the spawn; host assertions cover
+   ground settling, wall stopping/sliding, and invalid inputs. This is not
+   collision against decoded San Diego roads/buildings, and the bounds are
+   not visually rendered or Old 3DS-verified.
 7. **PENDING** — Add a simple checkpoint race loop after collision tests.
 8. **BLOCKED: HARDWARE REQUIRED** — Measure frame time and memory on an Old
    3DS, including the stress-test levels. Hardware access and a person to run

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "model_asset.h"
+#include "vehicle_collision.h"
 #include "vehicle_physics.h"
 #include "model_shbin.h"
 
@@ -31,6 +32,15 @@ static Mc3Model s_stress_model;
 static uint32_t s_stress_triangle_count;
 static float s_stress_frame_ms;
 static float s_stress_average_ms;
+
+static const VehicleCollisionWorld s_test_collision_world = {
+    .ground_height = 0.0f,
+    .min_x = 86.3f,
+    .max_x = 166.3f,
+    .min_z = -16.1f,
+    .max_z = 63.9f,
+    .vehicle_radius = 0.9f
+};
 
 static bool stress_model_build(uint32_t triangle_count, char *error,
                                size_t error_size)
@@ -188,10 +198,10 @@ static void render_scene(const VehicleState *car, bool stress_mode)
     const float forward_x = sinf(car->heading);
     const float forward_z = cosf(car->heading);
     const C3D_FVec eye = FVec4_New(
-        car->x - forward_x * 9.0f, 4.3f,
+        car->x - forward_x * 9.0f, car->height + 4.3f,
         car->z - forward_z * 9.0f, 1.0f);
     const C3D_FVec focus = FVec4_New(
-        car->x + forward_x * 1.0f, 0.7f,
+        car->x + forward_x * 1.0f, car->height + 0.7f,
         car->z + forward_z * 1.0f, 1.0f);
     const C3D_FVec up = FVec4_New(0.0f, 1.0f, 0.0f, 0.0f);
     C3D_Mtx view, world_view, car_model_view;
@@ -201,7 +211,7 @@ static void render_scene(const VehicleState *car, bool stress_mode)
 
     Mtx_Identity(&world_view);
     if (stress_mode) {
-        Mtx_Translate(&world_view, car->x, 0.0f, car->z, true);
+        Mtx_Translate(&world_view, car->x, car->height, car->z, true);
         Mtx_Multiply(&world_view, &view, &world_view);
         draw_model(&s_stress_model, s_player_model.textures, &world_view);
     } else {
@@ -210,7 +220,7 @@ static void render_scene(const VehicleState *car, bool stress_mode)
     }
 
     Mtx_Identity(&car_model_view);
-    Mtx_Translate(&car_model_view, car->x, 0.0f, car->z, true);
+    Mtx_Translate(&car_model_view, car->x, car->height, car->z, true);
     Mtx_RotateY(&car_model_view, car->heading, true);
     Mtx_Multiply(&car_model_view, &view, &car_model_view);
     draw_model(&s_player_model, s_player_model.textures, &car_model_view);
@@ -321,6 +331,11 @@ int main(void)
         if (keys & KEY_RIGHT) controls.steering = 1.0f;
         controls.handbrake = (keys & KEY_R) != 0;
         vehicle_physics_step(&car, &controls, 1.0f / 60.0f);
+        if (!vehicle_collision_step(&car, &s_test_collision_world,
+                                    1.0f / 60.0f)) {
+            printf("Vehicle collision update failed.\n");
+            break;
+        }
 
         frame_start = svcGetSystemTick();
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
@@ -362,7 +377,7 @@ int main(void)
             printf("A accelerate  B brake/reverse\n");
             printf("Circle Pad steer  R handbrake\n");
             printf("SELECT stress test  START exit\n");
-            printf("Graph polygons only; road meshes, collision and races are incomplete.\n");
+            printf("Synthetic ground/walls only; city collision and races are incomplete.\n");
             if (stress_error[0])
                 printf("Stress test unavailable: %s\n", stress_error);
         }

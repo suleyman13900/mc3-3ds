@@ -119,6 +119,48 @@
   the user provides local dump/call artifacts from a San Diego road view.
 - No emulator executable was found on PATH; no Old 3DS hardware test occurred.
 
+## 2026-12-10 — Synthetic ground and wall collision
+
+- Implemented collision as a platform-independent step separate from the
+  approximate horizontal vehicle model. The step applies gravity and a ground
+  plane, then clamps the vehicle's center to four axis-aligned box walls using
+  a configurable radius. Wall contact removes only outward velocity so the
+  vehicle can slide along the wall.
+- The runtime uses invisible synthetic bounds centered around the initial
+  graph location. They are test geometry, not recovered San Diego collision;
+  vertical height also offsets the taxi and follow camera. A host test covers
+  settling, remaining on ground, wall stopping, inward sliding, Z-wall
+  stopping, and invalid input.
+- Exact host command, from the project directory in MSYS2 Bash:
+
+  ```sh
+  export DEVKITPRO=/opt/devkitpro
+  export DEVKITARM=$DEVKITPRO/devkitARM
+  export PATH=/ucrt64/bin:/usr/bin:$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH
+  export PYTHON=/c/Users/SüleymanYavuz/AppData/Local/Programs/Python/Python312/python.exe
+  cd /c/Users/SüleymanYavuz/Documents/Midnight\ Club\ 3DS/mc3-3ds
+  make test
+  ```
+
+  Result: C vehicle-physics/collision assertions passed; all 12 Python tests
+  passed.
+- Forced ARM11 build used the same `DEVKITPRO`, `DEVKITARM`, and tool `PATH`
+  exports, then ran:
+
+  ```sh
+  cd /c/Users/SüleymanYavuz/Documents/Midnight\ Club\ 3DS/mc3-3ds
+  make -B \
+    MC3_MODEL_PATH=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/taxi_textures_t3x/taxi_textured.mc3m \
+    MC3_WORLD_PATH=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/sd_graph.mc3m \
+    MC3_TAXI_BODY_T3X=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/taxi_textures_t3x/taxi_body.t3x \
+    MC3_TAXI_WHEEL_T3X=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/taxi_textures_t3x/taxi_wheel.t3x \
+    MC3_TAXI_UNDERCAR_T3X=/c/Users/SüleymanYavuz/Documents/Codex/2026-12-10/project-goal-build-a-faithful-native/work/taxi_textures_t3x/taxi_undercar.t3x
+  ```
+
+  Result: shader, ARM11 compilation/link, RomFS packaging, and 3DSX creation
+  succeeded; output was 516,124 bytes. No CIA was produced and no emulator or
+  Old 3DS runtime check was performed.
+
 ### Exact verification commands
 
 From the project directory:
