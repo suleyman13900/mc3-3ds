@@ -1,0 +1,9 @@
+/build/
+__pycache__/
+*.py[cod]
+*.3dsx
+*.cia
+*.elf
+*.smdh
+*.3ds
+*.map
