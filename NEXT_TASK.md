@@ -1,4 +1,4 @@
-﻿# Next task
+# Next task
 
 ## Recompilation project checkpoint (2026-12-10)
 
@@ -38,6 +38,12 @@
   trampoline (`sceKernelStartThread`) before reaching the next CreateThread.
   The lock experiment therefore exposes a deeper shared-context handoff bug;
   it does not yet fix startup. GE counters remain zero.
+- The PC scheduler handoff is now **BLOCKED** after three distinct attempts:
+  the initial real-thread run (corrupt entry/register state), inline scheduling
+  (hang in child execution), and serialized HLE dispatch (entry arguments fixed
+  for gpo1, then a 0x74 read fault at StartThread). Next required work is a
+  deterministic capture/restore or cooperative guest CPU scheduler with host
+  lifecycle tests. The loading-screen goal remains unmet and phase 3 must wait.
 - The phase gate and test evidence are strict: compiled is not run; a black
   screen or native substitute is not the game's loading screen. The PC
   recompiled code has run through worker startup but has not reached GE output.

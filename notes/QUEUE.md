@@ -7,17 +7,23 @@ Status: 2026-12-10 (updated)
 1. **DONE — Research.** Comparison and recommendation are in
    `notes/RECOMP_PLAN.md`. MKW-3DS is recorded as a native recreation, not a
    recompilation precedent.
-2. **IN PROGRESS — PC recompile.** Pinned toolkit and generated source are
+2. **BLOCKED — PC recompile.** Pinned toolkit and generated source are
    persisted in ignored `recomp-local/`. `BOOT.BIN` is relocated to
    `0x08000000`; the PC host starts the module and worker threads. The main
    worker is created at `0x080000BC` with 128 KiB stack and starts successfully.
    `$k0` setup removes the first write-to-`0x4` fault. The runtime now treats a
    zero `$ra` at a guest thread root as a return rather than dispatching to
    address zero; the run advances through the `gpo1` worker and starts a
-   streamer thread. Another thread is created with entry zero, invalid guest
-   accesses remain, and a null dispatch is traced at `0x08001180`. No GE command
-   or framebuffer was observed. Next: trace the zero-entry thread and null
-   dispatch until original code reaches its first GE draw.
+   streamer thread. The next CreateThread call enters HLE with expected guest
+   registers but the handler reads zeros, implicating shared CPU state across
+   host-thread scheduling. A serialized-HLE experiment preserves the `gpo1`
+   arguments but then faults reading `0x74` during StartThread. Inline
+   scheduling hangs in child execution, and the real-thread configuration
+   failed toolkit lifecycle tests. Three approaches have failed to produce a
+   stable guest context handoff. Needed: deterministic context capture/restore
+   or a cooperative guest scheduler with repeatable runtime tests. No GE
+   command or framebuffer was observed. Do not begin the 3DS layer until this
+   boundary is repaired and the game's own loading screen is drawn.
    Gate on the game's own loading screen being drawn by translated code.
 3. **NOT STARTED — 3DS layer.** Begin only after phase 2's PC gate. Use the
    same translated game code with the Citro3D/libctru layer; measure binary
