@@ -22,8 +22,12 @@
   Old 3DS speed needs measured frame and memory data. No emulator or console
   test was performed during this research step.
 - Switched the clean checkout from local `master` to local `main` tracking
-  `origin/main`; both pointed to `dcaeacb`. Research note is pending commit and
-  push. The requested `recomp` branch should be created after the push.
+  `origin/main`; both pointed to `dcaeacb`. Committed the research note on
+  `main` as `4c634f6`. `git push origin main` was attempted and failed because
+  this environment has no GitHub credentials (`SEC_E_NO_CREDENTIALS`); no
+  remote change was made. Created local `recomp` from the committed `main`
+  state after the push attempt. The commit still needs pushing from an
+  authenticated Git environment.
 
 ## 2026-12-10 — Initial queue and baseline
 
