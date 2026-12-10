@@ -30,6 +30,15 @@ def apply(toolkit: Path) -> None:
     src = toolkit / "src"
     threadman = src / "hle" / "threadman.c"
     patch_text(threadman, [
+        ("static void baton_release(void) {\n"
+         "    if (g_tls_depth == 0) return;\n",
+         "static void baton_release(void);\n"
+         "void psp_threadman_hle_enter(void) { baton_acquire(); }\n"
+         "void psp_threadman_hle_leave(void) { baton_release(); }\n\n"
+         "static void baton_release(void) {\n"
+         "    if (g_tls_depth == 0) return;\n"),
+    ])
+    patch_text(threadman, [
         (
             "    psp_cpu.r[PSP_REG_GP] = t->gp;          /* as the kernel does: globals are $gp-relative */\n",
             "    psp_cpu.r[PSP_REG_GP] = t->gp;          /* as the kernel does: globals are $gp-relative */\n"
@@ -106,6 +115,28 @@ def apply(toolkit: Path) -> None:
 
     patch_text(src / "hle" / "sysmem.c", [
         ("#define DEFAULT_HEAP_LO 0x08C00000u", "#define DEFAULT_HEAP_LO 0x09800000u"),
+    ])
+    patch_text(src / "hle" / "hle.c", [
+        ("#include \"psprecomp/dispatch.h\"\n",
+         "#include \"psprecomp/dispatch.h\"\n\n"
+         "extern void psp_threadman_hle_enter(void);\n"
+         "extern void psp_threadman_hle_leave(void);\n"),
+        ("void psp_hle_call(uint32_t nid) {\n",
+         "void psp_hle_call(uint32_t nid) {\n"
+         "    psp_threadman_hle_enter();\n"),
+        ("            return;\n"
+         "        }\n"
+         "    }\n"
+         "    note_zero(nid, NULL);",
+         "            psp_threadman_hle_leave();\n"
+         "            return;\n"
+         "        }\n"
+         "    }\n"
+         "    note_zero(nid, NULL);"),
+        ("    psp_ret(0);\n}\n\n/* Total unimplemented calls",
+         "    psp_ret(0);\n"
+         "    psp_threadman_hle_leave();\n"
+         "}\n\n/* Total unimplemented calls"),
     ])
     patch_text(src / "module.c", [
         ("#define START_STACK 0x08F00000u", "#define START_STACK 0x09FF0000u"),

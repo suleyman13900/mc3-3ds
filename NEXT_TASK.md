@@ -32,6 +32,12 @@
   still start, but the second entry is recorded as zero; no GE draw is reached.
   Next serialize or otherwise preserve CPU state across HLE entry and handler,
   then rerun before interpreting the null dispatch at `0x08001180`.
+- Added an experimental toolkit patch to hold the scheduler baton during HLE
+  dispatch. In the relinked run it fixes the observed zero-argument snapshot
+  for `gpo1`, but execution then faults reading `0x74` in the same import
+  trampoline (`sceKernelStartThread`) before reaching the next CreateThread.
+  The lock experiment therefore exposes a deeper shared-context handoff bug;
+  it does not yet fix startup. GE counters remain zero.
 - The phase gate and test evidence are strict: compiled is not run; a black
   screen or native substitute is not the game's loading screen. The PC
   recompiled code has run through worker startup but has not reached GE output.
