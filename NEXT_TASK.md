@@ -16,9 +16,10 @@
   name `0x0838D528`, entry `0x080000BC`, priority `0x20`, and stack size
   `0x20000`, returning UID `0x00040000`; `sceKernelStartThread` receives that
   UID and returns success. The worker and additional game threads execute.
-  Startup still faults on a write to `0x00000004`, reaches unresolved calls at
-  address zero, and submits no GE commands or framebuffer. Trace guest state
-  and PRX relocations to clear this next blocker. Do not start 3DS
+  Startup now initializes `$k0` to `0x09F00000` in guest threads, removing the
+  first write-to-`0x4` fault. The next run advances through a second thread
+  start and reports a read at `0x14`; it still submits no GE commands or
+  framebuffer. Trace this fault and unresolved calls at address zero. Do not start 3DS
   recompilation until translated code draws the game's own loading screen.
 - The phase gate and test evidence are strict: compiled is not run; a black
   screen or native substitute is not the game's loading screen. The PC

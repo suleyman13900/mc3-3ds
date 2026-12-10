@@ -42,7 +42,11 @@ ar rcs "$OUT/libpsprecomp.a" "$OUT"/runtime/*.obj
 compile_game_unit() {
     source="$1"
     object="$OUT/game/$(basename "${source%.c}").obj"
-    gcc "${CFLAGS[@]}" -I"$GENERATED" -O2 -c "$source" -o "$object"
+    local trace_flags=()
+    if [[ "${PSPRECOMP_TRACE_STARTUP:-0}" == 1 && "$source" == *mc3_funcs_000.c ]]; then
+        trace_flags=(-DPSPRECOMP_TRACE)
+    fi
+    gcc "${CFLAGS[@]}" "${trace_flags[@]}" -I"$GENERATED" -O2 -c "$source" -o "$object"
 }
 
 active=0
@@ -56,7 +60,11 @@ for source in "$GENERATED"/mc3_funcs_*.c; do
 done
 wait
 
-gcc "${CFLAGS[@]}" -I"$GENERATED" -O2 -c "$GENERATED/mc3_imports.c" \
+trace_flags=()
+if [[ "${PSPRECOMP_TRACE_STARTUP:-0}" == 1 ]]; then
+    trace_flags=(-DPSPRECOMP_TRACE)
+fi
+gcc "${CFLAGS[@]}" "${trace_flags[@]}" -I"$GENERATED" -O2 -c "$GENERATED/mc3_imports.c" \
     -o "$OUT/game/mc3_imports.obj"
 # Keep registration compilation at -O0: this translation unit has 92K entries.
 gcc "${CFLAGS[@]}" -I"$GENERATED" -O0 -c "$GENERATED/mc3_register.c" \

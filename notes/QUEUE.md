@@ -11,9 +11,11 @@ Status: 2026-12-10 (updated)
    persisted in ignored `recomp-local/`. `BOOT.BIN` is relocated to
    `0x08000000`; the PC host starts the module and worker threads. The main
    worker is created at `0x080000BC` with 128 KiB stack and starts successfully.
-   It faults writing to address `0x4`; unresolved calls target address zero.
-   GE reports zero commands and no framebuffer. Next: trace register state and
-   missing PRX relocations until the original code reaches its first GE draw.
+   Initial `$k0` setup now works and removes the first write-to-`0x4` fault.
+   Execution advances into second-thread startup, then reports a read at
+   `0x14`; unresolved calls also target address zero. GE reports zero commands
+   and no framebuffer. Next: trace the new fault and unresolved calls until the
+   original code reaches its first GE draw.
    Gate on the game's own loading screen being drawn by translated code.
 3. **NOT STARTED — 3DS layer.** Begin only after phase 2's PC gate. Use the
    same translated game code with the Citro3D/libctru layer; measure binary

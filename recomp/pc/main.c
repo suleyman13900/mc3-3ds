@@ -14,6 +14,13 @@
 
 static const char *capture_path;
 
+static void trace_startup_registers(uint32_t addr) {
+    fprintf(stderr, "guest-register-watch pc=0x%08X k0=0x%08X gp=0x%08X sp=0x%08X v0=0x%08X ra=0x%08X\n",
+            addr, psp_cpu.r[26], psp_cpu.r[PSP_REG_GP],
+            psp_cpu.r[PSP_REG_SP], psp_cpu.r[PSP_REG_V0],
+            psp_cpu.r[PSP_REG_RA]);
+}
+
 static void report_and_exit(void) {
     fprintf(stderr, "dispatch budget reached: %llu calls\n",
             (unsigned long long)psp_dispatch_calls());
@@ -75,6 +82,10 @@ int main(int argc, char **argv) {
     if (psp_mem_init() != 0) return 3;
     psp_cpu_reset();
     psp_hle_init();
+    psp_trace_watch(0x080000BCu, trace_startup_registers);
+    psp_trace_watch_add(0x0800012Cu, trace_startup_registers);
+    psp_trace_watch_add(0x0838CCCCu, trace_startup_registers);
+    psp_trace_watch_add(0x0800016Cu, trace_startup_registers);
     psp_io_set_root(argv[2]);
     psp_render_select("software");
 
