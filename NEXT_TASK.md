@@ -19,7 +19,7 @@ The bounded trace now shows that `0x09169DC4` targets point through `0x09169F6C`
 
 ## Highest-priority next action
 
-Temporary offline previews of four sizes, using both nibble orders and RGBA/BGRA palettes, produced repeated surface-like patterns under each interpretation. This supports—but does not prove—the indexed-image hypothesis; the assumed dimensions, swizzling, palette channels, and material uses are unverified. The inspector reports these 677 candidates and shows the remaining 91 blocks in six repeated size classes (`0x1440`, `0x0C30`, `0x4440`, `0x2440`, `0x0830`, `0x8440`). Raw prefixes and exploratory direct-color previews did not establish their meaning. Next, compare these blocks across variants and trace their owners/inline references toward material, transform, or draw relationships; do not infer geometry from size or preview appearance. Keep the 2,091,742-byte stream independent: it remains 209,174 ten-byte records with no established vertex or index meaning. Correlate only confirmed mesh and transform references with `sd.graph`; no city geometry has been decoded or rendered yet.
+The read-only survey found 298 readable text `.mesh` resources, all outside city folders, and three readable city `.graph` text resources. There are no text city `.mesh` assets to convert into a road. Continue queue item 3 by tracing San Diego `.psppck` descriptors and inline records toward an actual road geometry block; do not treat candidate texture blocks or navigation graph edges as rendered roads. The 677 repeated palette/index-shaped blocks and 91 other blocks remain unclassified by game semantics. Keep the 2,091,742-byte stream independent until its ten-byte records are understood. No city geometry has been decoded or rendered yet.
 
 Keep the eventual deliverables gated on the project goal: a genuinely playable, original-content vehicle-and-city scene on Old 3DS. Build both `.3dsx` and `.cia` only after that combined gameplay works and has been runtime-verified; do not claim parity or Old 3DS performance without evidence.
 
@@ -28,6 +28,7 @@ Keep the eventual deliverables gated on the project goal: a genuinely playable, 
 - 2026-12-10 queue baseline: `py -m unittest discover -s tests -p 'test_*.py'` passed all five Python tests; all 18 Python tool/test files compiled with `py_compile`.
 - `make test` passed the host vehicle-physics assertions and both Makefile Python tests when run through MSYS2 Bash with `PYTHON` set to the installed Windows Python executable. Without that override, the target cannot find `python3` in this environment.
 - A forced `make -B` build compiled, linked, and packaged the experimental 3DSX with local `va_taxi_s_assembled.mc3m` and `sd_graph.mc3m`. No emulator or Old 3DS runtime verification was performed. Exact commands and environment are recorded in `notes/DECISIONS.md`.
+- The new DAVE survey parsed all 298 archived text meshes; none are city meshes. It found three readable city `.graph` files and 127 city PSPPCK packages. Four new survey tests pass; the full Python suite now has nine passing tests and 20 Python files compile.
 - Latest 3DSX build compiled and linked after the player asset path was switched to the local original San Diego taxi assembly. `romfs/player_car.mc3m` is 54,992 bytes (808 triangles from six high-LOD parts); `romfs/sd_city_graph.mc3m` is 142,644 bytes. The 3DSX is 384,268 bytes and has not been run on emulator or hardware.
 - A second vehicle resource (`vp_z28_69`) was extracted from archive root row 13695, record 0 (211,648 bytes; SHA-256 `47ff5b8c8b14156b22c9dc15a1ee213b4d03702b4633118f181d68afd30c38c3`) and converted to the same 30 candidate quads.
 - `vp_z28_81.source.bin`: 197,680 bytes, SHA-256 `0f2b28967b99835907db7166fbf65f3c014c1517013155f996b6b2d1c1e0`.
@@ -36,9 +37,9 @@ Keep the eventual deliverables gated on the project goal: a genuinely playable, 
 ## Active queue
 
 See `notes/QUEUE.md` for current status and `notes/FOR_ME.md` for work that
-requires an Old 3DS. The next step is a read-only survey of the local DAVE
-archive for readable text `.mesh` assets, especially anything associated with
-San Diego roads, before continuing city PSPPCK tracing.
+requires an Old 3DS. The next code task is to trace city PSPPCK records toward
+one confirmed San Diego road geometry block. The archive has no text road
+meshes, so use bounded binary-package analysis.
 
 ## Additional original vehicle progress
 

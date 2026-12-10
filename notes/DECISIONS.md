@@ -48,3 +48,27 @@
   local taxi and graph conversions. This is a build check, not a runtime or
   playability check.
   ```
+
+## 2026-12-10 — Readable asset survey
+
+- Added `tools/survey_dave_meshes.py`. It reads the archive directly without
+  writing payloads, validates raw-DEFLATE output sizes, caps individual
+  surveyed payloads at 64 MiB, and uses the existing text-mesh parser to
+  distinguish supported mesh files from arbitrary ASCII.
+- Exact command:
+
+  ```text
+  py tools\survey_dave_meshes.py "C:\Users\SüleymanYavuz\Documents\Midnight Club 3DS\Midnight Club 3 - DUB Edition (USA) (v2.02)\MC3\PSP_GAME\USRDIR\pspasset.dat" --show 12
+  ```
+
+- Result: 298 of 298 `.mesh` entries parse using `Pos/Nrm/Cpv/Tex0/Adj/Mtl`;
+  none are under `city/` or `resources/city/`. The city folders contain 177
+  archive entries in this supplied archive, including 127 `.psppck` files and
+  three `.graph` files; all three graphs have readable text headers. This
+  differs from the earlier path inventory totals recorded in `ASSET_FORMATS.md`
+  and `REVERSE_ENGINEERING.md`, so use the direct archive survey counts for the
+  current source copy until that count discrepancy is reconciled.
+- Queue item 3 therefore proceeds through the binary San Diego PSPPCK records;
+  no text `.mesh` road resource was identified.
+- Four synthetic survey tests and all nine Python tests pass; all 20 Python
+  source/test files compile. The project Makefile test target also passes.

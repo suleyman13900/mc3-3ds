@@ -4,10 +4,12 @@ Status: 2026-12-10
 
 1. **DONE** — Confirm the project builds and tests pass. Exact commands and
    results are in `notes/DECISIONS.md`.
-2. **IN PROGRESS** — Survey readable city and vehicle `.mesh` resources in the
-   local DAVE archive with `tools/survey_dave_meshes.py`.
-3. **PENDING** — Decode one original San Diego road block. If no text road
-   meshes exist, continue tracing bounded `.psppck` records.
+2. **DONE** — Survey readable city and vehicle `.mesh` resources in the local
+   DAVE archive with `tools/survey_dave_meshes.py`. All 298 archived `.mesh`
+   resources parse as readable text, but there are no `.mesh` paths in the
+   city folders. All three city `.graph` resources are readable ASCII text.
+3. **IN PROGRESS** — Decode one original San Diego road block by tracing the
+   binary `.psppck` records; the survey found no city text meshes.
 4. **PENDING** — Render the taxi with original UVs and texture.
 5. **PENDING** — Put the taxi and decoded road into one scene with a follow
    camera.

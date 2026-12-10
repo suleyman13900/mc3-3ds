@@ -14,6 +14,10 @@ Updated: 2026-12-10
 - The Makefile test command needs the installed Windows Python path passed as
   `PYTHON`, because MSYS2 has no `python3` executable. Exact command details
   are in `notes/DECISIONS.md`.
+- The new read-only DAVE survey confirmed 298 readable text `.mesh` resources
+  across the archive, but none in city folders. It found three city `.graph`
+  files with readable text headers and 127 city PSPPCK packages. There is no
+  text road mesh, so queue item 3 continues through the binary city records.
 
 ## Native vehicle/runtime path — EARLY EXPERIMENT
 
