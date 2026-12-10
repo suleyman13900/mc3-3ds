@@ -1,0 +1,3 @@
+[submodule "external/sick-xport"]
+	path = external/xport
+	url = ../xport.git
