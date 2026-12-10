@@ -12,6 +12,15 @@ from pathlib import Path
 
 def patch_text(path: Path, replacements: list[tuple[str, str]]) -> None:
     text = path.read_text(encoding="utf-8")
+    # The local I/O backend carries additional MC3-specific UMD block-device
+    # work beyond the original baseline patch list. Once that extension is
+    # present, do not replay baseline substitutions over its already-patched
+    # file structure.
+    if (path.name == "iofilemgr.c" and
+            "int block_device;" in text and "iso_path_sector(" in text):
+        return
+    if path.name == "test_io_open.c" and "one raw UMD sector fills" in text:
+        return
     changed = False
     for before, after in replacements:
         if before.count("psp_threadman_hle_leave();") > 1 and text.count(before) == 1:

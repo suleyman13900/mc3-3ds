@@ -1,6 +1,6 @@
 # Work queue
 
-Status: 2026-12-10 (updated)
+Status: 2026-12-10 (updated after UMD sector and registry-build validation)
 
 ## Static recompilation project phases
 
@@ -11,20 +11,20 @@ Status: 2026-12-10 (updated)
    ignored `recomp-local/`; `BOOT.BIN` is relocated at `0x08000000`. The
    runtime has per-host-thread PSP CPU state, full per-guest-thread register
    snapshots, and ready-thread ordering by priority then sequence. The
-   `sceKernelSysClock2USec` NID is implemented and its optional-output and
-   invalid-pointer cases are tested. Raw UMD ISO backing now lets the guest's
-   `umd0:` one-byte reads succeed at offsets 0 and 539479 when the containing
-   `MC3` directory is used as the path/stat root (passing `MC3/PSP_GAME`
-   duplicates the path and makes stat fail). The full toolkit CTest run passes
-   27/27 and the repository Python suite passes 16/16. With the correct root,
-   GDB caught the guest at its self-loop at `0x08053A40`, reached when
-   `0x08053A28` sees `$v0 == 0`; the callback records `$a0=0xFFFFFFFF`,
-   `$v0=0`, `$ra=0x08053A28`. Tracing shows the path/stat lookup for
-   `disc0:/PSP_GAME/USRDIR/pspasset.dat` succeeds; the custom handler opens the
-   raw `umd0:` device and completes the two one-byte probes, but its subsequent
-   custom file open still fails (no separate HLE `sceIoOpen` for pspasset.dat).
-   The exact custom-handler expectation is unknown. No original
-   framebuffer/loading screen is verified. Do not begin the 3DS layer until
+   `sceKernelSysClock2USec` NID is implemented and tested. Raw UMD image reads
+   and seeks use 2048-byte sectors, and ISO9660 stat reports
+   `pspasset.dat` LBN 25728. The synthetic I/O CTest checks 32/64-bit
+   `SEEK_SET`, `SEEK_CUR`, and `SEEK_END`, plus a full 2048-byte guest transfer.
+   The repository Python suite passes 18/18; full toolkit CTest passes 26/27,
+   with the independent VFPU test failing. A split/incremental PC build retains
+   28,516 function registrations and 92,497 interior labels across 31 shards;
+   a no-change second invocation ran no compiler and changed no build outputs.
+   The 45-second ISO-backed run read the DAVE header at sector 25728 and
+   proceeded through hundreds of sector reads up to sector 262403, but timed
+   out before the expected last-file sector 565207. That run did not observe
+   the old `0x08053A40` loop, but did not prove it gone; no GE command or
+   framebuffer/loading screen is verified. An untranslated VFPU instruction
+   at `0x08047AA4` is a current lead. Do not begin the 3DS layer until
    translated game code draws its own loading screen.
 
 **mc3port research:** `MC3PORT_RESEARCH.md`, `COMPATIBILITY_MATRIX.md` and

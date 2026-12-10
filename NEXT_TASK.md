@@ -21,32 +21,31 @@
 
 ### Next
 
-1. Run the host with the read-only ISO as the raw UMD device and pass the
-   containing `MC3` directory (not `MC3/PSP_GAME`) as the path/stat root.
-   The guest's `disc0:/PSP_GAME/USRDIR/pspasset.dat` stat succeeds, and
-   one-byte reads at offsets 0 and 539479 both return one byte.
-2. The correct-root run reaches the guest's self-loop at `0x08053A40`, from
-   `0x08053A28` when `$v0 == 0`. GDB confirms this is the only running guest
-   thread; the others are parked. The failure callback records
-   `$a0=0xFFFFFFFF`, `$v0=0`, `$ra=0x08053A28`.
-3. The trace narrows the failing route: `0x0812C91C` receives
-   `disc0:/PSP_GAME/USRDIR/pspasset.dat`; it checks for the substring
-   `SAVEDATA` (not found), then calls the custom file-handler path
-   `0x0812CE0C` → `0x0812C158` → `0x080175F8`. The handler successfully opens
-   the raw `umd0:` device and gets one byte at each of offsets 0 and 539479,
-   but the custom open still returns failure. HLE logs show no separate
-   `sceIoOpen` of `pspasset.dat`. This localizes the blocker to the custom
-   file/resource handler after its device probe; it does not yet distinguish
-   a path/mount mismatch, expected device behavior, or unsupported container
-   semantics. Do not fake success.
-4. `PSPRECOMP_TRACE_FAILURE=1` with `recomp/pc/build.sh` traces generated
-   units 008, 043, 140, 141, and 379 plus the targeted callback in
-   `recomp/pc/main.c`. Trace the custom file-handler return path and compare
-   expected PSP behavior before changing HLE results. Keep the explicit link
-   input so stale `*_trace.obj` files cannot collide with normal objects.
-5. Keep the 3DS backend, packaging and performance verdict gated on translated
-   BOOT.BIN drawing original game output on PC. No PSP emulator or Old 3DS run
-   is claimed.
+1. PPSSPP confirms UMD `st_private[0]` is the starting LBN and block-device
+   seeks/reads use 2048-byte sectors. The local raw-image HLE parses ISO9660
+   extents for stat and supports both 32-bit and 64-bit seek entry points.
+2. The synthetic sector test now checks `SEEK_SET`, `SEEK_CUR`, and `SEEK_END`
+   for both seek widths, and checks that one sector transfers 2048 guest bytes.
+   The full toolkit CTest run passed 26/27; only the pre-existing VFPU test
+   failed. The targeted `io_open` CTest passed after the expanded sector tests.
+   The repository Python suite passes 18/18.
+3. The local registry emitter produces 28,516 function registrations plus
+   92,497 interior-label registrations. `tools/split_mc3_register.py` keeps all
+   121,013 registrations in 31 compiler-sized units. The host build succeeded;
+   a second no-change build invoked GCC zero times and changed no build outputs.
+4. A 45-second ISO-backed host run reports `pspasset.dat` LBN 25728. The first
+   raw-sector buffer begins `44617665...` (`Dave`); subsequent reads include
+   108 sectors at 25729, 75 at 25837, and 4-sector reads through LBN 262403.
+   The trace contains 583 read calls. It did not reach expected final sector
+   565207 before timeout. No `0x08053A40` loop event or framebuffer/GE output
+   was observed in this run, so whether the earlier loop is gone remains
+   unverified. The run still logs an untranslated VFPU instruction at
+   `0x08047AA4`.
+5. No build or host process is left running. Next capture a bounded/lightweight
+   startup trace around the VFPU trap and asset handler, then verify the final
+   sector probe and first GE command. Do not fake HLE results. Keep 3DS work,
+   packaging, and performance claims gated on seeing the game's own loading
+   screen on PC; no Old 3DS run is claimed.
 
 ## Recompilation project checkpoint (2026-12-10)
 

@@ -10,11 +10,19 @@ mkdir -p "$OUT/runtime" "$OUT/game" "recomp-local/tmp"
 
 PYTHON_BIN="${PYTHON:-python}"
 "$PYTHON_BIN" tools/patch_mc3_psprecomp.py "$TOOLKIT"
+"$PYTHON_BIN" tools/patch_umd_sector_io.py "$TOOLKIT"
 
 if [[ ! -f "$GENERATED/mc3_register.c" ]]; then
     echo "Missing relocated output; run tools/emit_mc3_recomp.sh first." >&2
     exit 2
 fi
+
+# Keep the emitter's complete table as input and replace the compilation unit
+# with a small wrapper. The emitter overwrites mc3_register.c when regenerated.
+if grep -q 'psp_register_label(' "$GENERATED/mc3_register.c"; then
+    cp "$GENERATED/mc3_register.c" "$GENERATED/mc3_register_full.c"
+fi
+"$PYTHON_BIN" tools/split_mc3_register.py "$GENERATED/mc3_register_full.c"
 
 # The short 8.3 alias avoids MinGW's temporary-assembly encoding failure when
 # the Windows user name contains non-ASCII characters. Keep all compiler
@@ -25,6 +33,28 @@ export TEMP="$TMPDIR"
 
 CFLAGS=(-DPSPRECOMP_REAL_THREADS=1 -I"$TOOLKIT/include" -std=gnu11
         -Wall -Wextra -Wno-unused-parameter)
+needs_compile() {
+    local object="$1" source="$2" flags="$3" stamp="${1%.obj}.flags"
+    [[ ! -f "$object" || "$source" -nt "$object" ]] && return 0
+    [[ ! -f "$stamp" || "$(cat "$stamp")" != "$flags" ]] && return 0
+    if find "$TOOLKIT/include" -type f -newer "$object" -print -quit | grep -q .; then
+        return 0
+    fi
+    if [[ "$source" == "$GENERATED/"* ]] &&
+       find "$GENERATED" -maxdepth 1 -type f \( -name '*.h' \) -newer "$object" -print -quit | grep -q .; then
+        return 0
+    fi
+    return 1
+}
+compile_if_needed() {
+    local source="$1" object="$2" opt="$3" extra_flags="${4:-}"
+    local flags="$opt $extra_flags ${CFLAGS[*]}"
+    if needs_compile "$object" "$source" "$flags"; then
+        # Intentional word splitting for optional compiler flags.
+        gcc "${CFLAGS[@]}" $extra_flags "$opt" -c "$source" -o "$object"
+        printf '%s' "$flags" > "${object%.obj}.flags"
+    fi
+}
 RUNTIME_SOURCES=(
     "$TOOLKIT/src/cpu.c" "$TOOLKIT/src/mem.c" "$TOOLKIT/src/dispatch.c"
     "$TOOLKIT/src/ctors.c" "$TOOLKIT/src/render.c" "$TOOLKIT/src/vfpu.c"
@@ -38,9 +68,12 @@ RUNTIME_SOURCES=(
 
 for source in "${RUNTIME_SOURCES[@]}"; do
     object="$OUT/runtime/$(basename "${source%.c}").obj"
-    gcc "${CFLAGS[@]}" -O2 -c "$source" -o "$object"
+    compile_if_needed "$source" "$object" -O2
 done
-ar rcs "$OUT/libpsprecomp.a" "$OUT"/runtime/*.obj
+if [[ ! -f "$OUT/libpsprecomp.a" ]] ||
+   find "$OUT/runtime" -type f -name '*.obj' -newer "$OUT/libpsprecomp.a" -print -quit | grep -q .; then
+    ar rcs "$OUT/libpsprecomp.a" "$OUT"/runtime/*.obj
+fi
 
 compile_game_unit() {
     source="$1"
@@ -57,33 +90,50 @@ compile_game_unit() {
               "$source" == *mc3_funcs_379.c ) ) ]]; then
         trace_flags=(-DPSPRECOMP_TRACE)
     fi
-    gcc "${CFLAGS[@]}" "${trace_flags[@]}" -I"$GENERATED" -O2 -c "$source" -o "$object"
+    compile_if_needed "$source" "$object" -O2 "${trace_flags[*]} -I$GENERATED"
 }
 
 active=0
-for source in "$GENERATED"/mc3_funcs_*.c; do
+pids=()
+wait_batch() {
+    local pid status=0
+    for pid in "${pids[@]}"; do
+        if ! wait "$pid"; then
+            status=1
+        fi
+    done
+    pids=()
+    active=0
+    return "$status"
+}
+for source in "$GENERATED"/mc3_funcs_*.c "$GENERATED"/mc3_register_[0-9][0-9].c; do
     compile_game_unit "$source" &
+    pids+=("$!")
     ((active += 1))
     if ((active == 4)); then
-        wait -n
-        ((active -= 1))
+        wait_batch
     fi
 done
-wait
+if ((${#pids[@]})); then
+    wait_batch
+fi
 
 trace_flags=()
 if [[ "${PSPRECOMP_TRACE_STARTUP:-0}" == 1 ]]; then
     trace_flags=(-DPSPRECOMP_TRACE)
 fi
-gcc "${CFLAGS[@]}" "${trace_flags[@]}" -I"$GENERATED" -O2 -c "$GENERATED/mc3_imports.c" \
-    -o "$OUT/game/mc3_imports.obj"
-# Keep registration compilation at -O0: this translation unit has 92K entries.
-gcc "${CFLAGS[@]}" -I"$GENERATED" -O0 -c "$GENERATED/mc3_register.c" \
-    -o "$OUT/game/mc3_register.obj"
-gcc "${CFLAGS[@]}" -O2 -c recomp/pc/main.c -o "$OUT/main.obj"
+compile_if_needed "$GENERATED/mc3_imports.c" "$OUT/game/mc3_imports.obj" \
+    -O2 "${trace_flags[*]} -I$GENERATED"
+compile_if_needed "$GENERATED/mc3_register.c" "$OUT/game/mc3_register.obj" -O2 "-I$GENERATED"
+compile_if_needed recomp/pc/main.c "$OUT/main.obj" -O2
 
-gcc "$OUT/main.obj" "$OUT/game"/mc3_funcs_[0-9][0-9][0-9].obj \
-    "$OUT/game/mc3_imports.obj" "$OUT/game/mc3_register.obj" \
-    "$OUT/libpsprecomp.a" \
-    -o "$OUT/mc3_pc_host.exe" -lxinput9_1_0 -lwinmm -lm
+if [[ ! -f "$OUT/mc3_pc_host.exe" ]] ||
+   find "$OUT" -maxdepth 2 -type f \( -name '*.obj' -o -name '*.a' \) \
+       -newer "$OUT/mc3_pc_host.exe" -print -quit | grep -q .; then
+    gcc "$OUT/main.obj" "$OUT/game"/mc3_funcs_[0-9][0-9][0-9].obj \
+        "$OUT/game/mc3_register.obj" "$OUT/game"/mc3_register_[0-9][0-9].obj \
+        "$OUT/game/mc3_imports.obj" \
+        "$OUT/libpsprecomp.a" \
+        -o "$OUT/mc3_pc_host.exe" -lxinput9_1_0 -lwinmm -lm
+fi
 echo "Built $OUT/mc3_pc_host.exe"
