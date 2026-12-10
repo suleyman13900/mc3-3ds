@@ -14,11 +14,32 @@
 
 static const char *capture_path;
 
-static void trace_startup_registers(uint32_t addr) {
-    fprintf(stderr, "guest-register-watch pc=0x%08X k0=0x%08X gp=0x%08X sp=0x%08X v0=0x%08X ra=0x%08X\n",
-            addr, psp_cpu.r[26], psp_cpu.r[PSP_REG_GP],
-            psp_cpu.r[PSP_REG_SP], psp_cpu.r[PSP_REG_V0],
+static void trace_resource_call(uint32_t addr) {
+    fprintf(stderr,
+            "resource-call-watch pc=0x%08X a0=0x%08X a1=0x%08X "
+            "a2=0x%08X a3=0x%08X v0=0x%08X gp=0x%08X ra=0x%08X\n",
+            addr, psp_cpu.r[PSP_REG_A0], psp_cpu.r[PSP_REG_A1],
+            psp_cpu.r[PSP_REG_A2], psp_cpu.r[PSP_REG_A3],
+            psp_cpu.r[PSP_REG_V0], psp_cpu.r[PSP_REG_GP],
             psp_cpu.r[PSP_REG_RA]);
+    if (addr == 0x0812C158u)
+        fprintf(stderr, "resource-loader-state gp-1484=0x%08X\n",
+                psp_read32(psp_cpu.r[PSP_REG_GP] - 1484));
+    if (addr == 0x0834D6ACu || addr == 0x080175F8u) {
+        const uint32_t strings[] = {
+            psp_cpu.r[PSP_REG_A0], psp_cpu.r[PSP_REG_A1]
+        };
+        for (unsigned s = 0; s < sizeof strings / sizeof strings[0]; s++) {
+            fprintf(stderr, "resource-call-string%u=\"", s);
+            for (unsigned i = 0; i < 96; i++) {
+                const uint8_t *p = (const uint8_t *)psp_mem_ptr(strings[s] + i, 1);
+                if (!p) { fputs("<unmapped>", stderr); break; }
+                if (!*p) break;
+                fputc(*p >= 32 && *p < 127 ? *p : '.', stderr);
+            }
+            fputs("\"\n", stderr);
+        }
+    }
 }
 
 static void report_and_exit(void) {
@@ -96,11 +117,12 @@ int main(int argc, char **argv) {
     if (psp_mem_init() != 0) return 3;
     psp_cpu_reset();
     psp_hle_init();
-    psp_trace_watch(0x080000BCu, trace_startup_registers);
-    psp_trace_watch_add(0x0800012Cu, trace_startup_registers);
-    psp_trace_watch_add(0x08344CDCu, trace_startup_registers);
-    psp_trace_watch_add(0x0838CCCCu, trace_startup_registers);
-    psp_trace_watch_add(0x0800016Cu, trace_startup_registers);
+    psp_trace_watch(0x08053A40u, trace_resource_call);
+    psp_trace_watch_add(0x0812C158u, trace_resource_call);
+    psp_trace_watch_add(0x0812C91Cu, trace_resource_call);
+    psp_trace_watch_add(0x0834D6ACu, trace_resource_call);
+    psp_trace_watch_add(0x0812CE0Cu, trace_resource_call);
+    psp_trace_watch_add(0x080175F8u, trace_resource_call);
     psp_io_set_root("recomp-local/host");
     psp_io_set_umd_root(argv[2]);
     psp_io_set_umd_image(getenv("PSPRECOMP_UMD_IMAGE"));

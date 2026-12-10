@@ -48,7 +48,13 @@ compile_game_unit() {
     local trace_flags=()
     if [[ "${PSPRECOMP_TRACE_ALL:-0}" == 1 ||
           ( "${PSPRECOMP_TRACE_STARTUP:-0}" == 1 &&
-            ( "$source" == *mc3_funcs_000.c || "$source" == *mc3_funcs_372.c ) ) ]]; then
+            ( "$source" == *mc3_funcs_000.c || "$source" == *mc3_funcs_372.c ) ) ||
+          ( "${PSPRECOMP_TRACE_FAILURE:-0}" == 1 &&
+            ( "$source" == *mc3_funcs_043.c ||
+              "$source" == *mc3_funcs_008.c ||
+              "$source" == *mc3_funcs_140.c ||
+              "$source" == *mc3_funcs_141.c ||
+              "$source" == *mc3_funcs_379.c ) ) ]]; then
         trace_flags=(-DPSPRECOMP_TRACE)
     fi
     gcc "${CFLAGS[@]}" "${trace_flags[@]}" -I"$GENERATED" -O2 -c "$source" -o "$object"
@@ -76,6 +82,8 @@ gcc "${CFLAGS[@]}" -I"$GENERATED" -O0 -c "$GENERATED/mc3_register.c" \
     -o "$OUT/game/mc3_register.obj"
 gcc "${CFLAGS[@]}" -O2 -c recomp/pc/main.c -o "$OUT/main.obj"
 
-gcc "$OUT/main.obj" "$OUT/game"/*.obj "$OUT/libpsprecomp.a" \
+gcc "$OUT/main.obj" "$OUT/game"/mc3_funcs_[0-9][0-9][0-9].obj \
+    "$OUT/game/mc3_imports.obj" "$OUT/game/mc3_register.obj" \
+    "$OUT/libpsprecomp.a" \
     -o "$OUT/mc3_pc_host.exe" -lxinput9_1_0 -lwinmm -lm
 echo "Built $OUT/mc3_pc_host.exe"

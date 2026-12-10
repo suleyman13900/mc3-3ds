@@ -13,12 +13,19 @@ Status: 2026-12-10 (updated)
    snapshots, and ready-thread ordering by priority then sequence. The
    `sceKernelSysClock2USec` NID is implemented and its optional-output and
    invalid-pointer cases are tested. Raw UMD ISO backing now lets the guest's
-   `umd0:` one-byte reads succeed at offsets 0 and 539479; the extracted tree
-   remains the path/stat root. The full toolkit CTest run passes 27/27 and the
-   repository Python suite passes 16/16. The translated host then remains
-   CPU-bound before further IO/frame output; a full label-traced build is
-   underway. No original framebuffer/loading screen is verified. Do not begin
-   the 3DS layer until translated game code draws its own loading screen.
+   `umd0:` one-byte reads succeed at offsets 0 and 539479 when the containing
+   `MC3` directory is used as the path/stat root (passing `MC3/PSP_GAME`
+   duplicates the path and makes stat fail). The full toolkit CTest run passes
+   27/27 and the repository Python suite passes 16/16. With the correct root,
+   GDB caught the guest at its self-loop at `0x08053A40`, reached when
+   `0x08053A28` sees `$v0 == 0`; the callback records `$a0=0xFFFFFFFF`,
+   `$v0=0`, `$ra=0x08053A28`. Tracing shows the path/stat lookup for
+   `disc0:/PSP_GAME/USRDIR/pspasset.dat` succeeds; the custom handler opens the
+   raw `umd0:` device and completes the two one-byte probes, but its subsequent
+   custom file open still fails (no separate HLE `sceIoOpen` for pspasset.dat).
+   The exact custom-handler expectation is unknown. No original
+   framebuffer/loading screen is verified. Do not begin the 3DS layer until
+   translated game code draws its own loading screen.
 
 **mc3port research:** `MC3PORT_RESEARCH.md`, `COMPATIBILITY_MATRIX.md` and
 `REUSABLE_COMPONENTS.md` document the Xbox/PSP boundaries. The DAVE
