@@ -45,8 +45,8 @@ Do **not** assume 96MB works. For an 80MB limit, this still needs large reductio
 ## 80MB budget / required reductions (before building full 3DS layer)
 
 Target: leave real headroom under 80MB (not "exactly 80"). Needed reductions:
-- Remove/eager-skip interior label registration in linked production build (keep function entries; add fallback only if proven needed) to cut dispatch-table/startup pressure (~3.0 MiB table floor down toward function-only ~0.77 MiB).
-- Reduce PSP RAM reservation from 32 MiB to 24 MiB only after runtime validation (module fits in 24 MiB window) ? saves 8 MiB.
+- Dispatch table is now sorted parallel arrays (done): 121,013 entries = 0.92 MiB on 32-bit (was 3.0 MiB hash table).
+- Guest RAM reduced to 24 MiB (measured title-pass). Module (24,150,232 B) + heap/TCB/stack fit in a 24 MiB window; heap peak is 538,624 B (min free 407,552 B) during the title run. 32 MiB is no longer the default for 3DS.
 - Reduce/validate VRAM/scratch reservations as needed.
 - Shrink translated code further if needed: reachable-function trace, split cold code, or hybrid fallback for cold paths (must be re-measured by real ARM link).
 - Only after a measured link+runtime budget fits 80MB with margin: build tiny 3DS recomp smoke test (boot/log only), then title-path test.
@@ -59,3 +59,32 @@ If/when a recomp 3DS build exists, it should log to:
 ## PPSSPP texture/reference capture (still needed for original road rendering)
 
 Use PPSSPP to capture a San Diego road draw call and matching texture dump, then compare against traced `0x091D7008` blocks. Keep dumps local (do not commit).
+
+## 2026-12-12 - 24 MiB guest RAM + padding/smoke probes
+
+### PC-measured guest memory (title run, PASS)
+- 32 MiB run (baseline): heap 0x09800000..0x0A000000, peak_used=538624 B, min_free=7849984 B, ram touched 0x09800000..0x09FFFFBC, vram touched 0x04000000..0x041FFFF8 (full 2 MiB), bad accesses 90.
+- 24 MiB run (PASS): heap 0x09709000..0x097F0000 (946176 B window), peak_used=538624 B, min_free=407552 B, same title frame check passes. TCB/stack moved inside the 24 MiB window (was 0x09F00000/0x09FF0000 fixed).
+- 3DS default is now 24 MiB guest RAM (`MC3_GUEST_RAM_MIB` in `source/recomp_main.c`).
+- VRAM is still 2 MiB + scratch 16 KB separate allocations.
+
+### Padding probe (tests "does ~19 MiB image eat into 64 MiB APP budget?")
+- Local 3dsx: `recomp-local/build/3ds/padding-probe.3dsx` (BSS-padded: 19 MiB static array; 3dsx file is small, but the loader reserves BSS on load).
+- SD path: copy to `sdmc:/3ds/mc3-padding-probe.3dsx` (or any 3dsx location).
+- Run from Homebrew Launcher. On screen it prints: padding size, `envGetHeapSize()`, `linearSpaceFree()`, `app region free`, `max malloc`.
+- It also writes `sdmc:/3ds/mc3-3ds/padding-probe.txt` (create `sdmc:/3ds/mc3-3ds/` first, or the probe still shows values on screen).
+- Press START to exit. Please report the numbers (or the txt file). This tells us if the loaded image reduces the 64 MiB APP heap budget.
+
+### Minimal 3DS recomp smoke test (memory alloc + SD log)
+- Local 3dsx: `recomp-local/build/3ds/mc3-recomp-smoke.3dsx` (real `source/recomp_main.c` + runtime + stub `psp_recomp_register`; **no translated game code**).
+- SD paths:
+  - 3dsx: `sdmc:/3ds/mc3-recomp-smoke.3dsx`
+  - log: `sdmc:/3ds/mc3-3ds/startup.log` (auto-created dir)
+  - optional image (not required for this smoke): `sdmc:/3ds/mc3-3ds/mc3-relocated.bin`
+- Expected smoke result (without image): log shows `application entered`, `SD log opened`, memory/heap values, `configuring guest RAM=24 MiB`, `allocating PSP memory map`, `guest memory allocated`, `registering translated code` (stub), then `FAIL: relocated image load` because `mc3-relocated.bin` is not on SD. That is a useful PASS for this smoke (memory allocation succeeded on real 3DS).
+- If it fails earlier: the log shows the last step (e.g. `FAIL: PSP memory allocation`). A crash with a log is useful; please send `startup.log`.
+- This smoke does NOT run the game. No gameplay/speed claim.
+
+### If smoke passes
+Next real step is to load the actual `mc3-relocated.bin` with real `psp_recomp_register()` (full translated image) and keep logging - still not a gameplay claim.
+

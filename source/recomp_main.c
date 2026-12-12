@@ -23,6 +23,10 @@
 #define MC3_BASE 0x08000000u
 #define MC3_SPAN 0x01800000u
 #define MC3_MODULE_INFO_GP_OFFSET 0x0038CFD0u
+/* 24 MiB guest RAM: measured title run fits (heap peak 538KB inside the
+ * 946KB window left after the 24 MiB module span). 32 MiB is not allocatable
+ * as one block on the tested Old 3DS (max malloc 33,357,696). */
+#define MC3_GUEST_RAM_MIB 24u
 #define MC3_SD_ROOT "sdmc:/3ds/mc3-3ds"
 #define MC3_GAME_ROOT MC3_SD_ROOT "/MC3"
 #define MC3_UMD_IMAGE MC3_SD_ROOT "/MC3.iso"
@@ -215,8 +219,19 @@ static void report_final_state(void)
             (unsigned long long)psp_dispatch_calls(),
             (unsigned long long)psp_dispatch_misses(),
             (unsigned long long)psp_io_bytes_read());
-    fprintf(stderr, "[mc3] dispatch table entries=%u bytes=%u\n",
-            psp_dispatch_count(), psp_dispatch_bytes());
+    fprintf(stderr, "[mc3] dispatch table entries=%lu bytes=%lu\n",
+            (unsigned long)psp_dispatch_count(), (unsigned long)psp_dispatch_bytes());
+    {
+        uint32_t hlo,hhi,hfree,hpeak,hmin,rlo,rhi;
+        psp_sysmem_stats(&hlo,&hhi,&hfree,&hpeak,&hmin);
+        psp_mem_touched_range(0, &rlo, &rhi);
+        fprintf(stderr, "[mc3] guest heap 0x%08lX..0x%08lX free=%lu peak=%lu min_free=%lu\n",
+                (unsigned long)hlo,(unsigned long)hhi,(unsigned long)hfree,
+                (unsigned long)hpeak,(unsigned long)hmin);
+        fprintf(stderr, "[mc3] ram touched 0x%08lX..0x%08lX span=%lu\n",
+                (unsigned long)rlo,(unsigned long)rhi,
+                (unsigned long)((rhi>rlo)?(rhi-rlo):0));
+    }
     psp_ge_dump_stats(stderr);
     psp_threadman_dump(stderr);
     psp_hle_dump_counts(stderr, 32);
@@ -247,12 +262,30 @@ int main(void)
     log_step("exception logger installed");
 
     printf("MC3 static recompiler\nStarting...\n");
+    {
+        char buf[160];
+        snprintf(buf, sizeof(buf),
+                 "heap=%lu linear_free=%lu app_free=%lu",
+                 (unsigned long)osGetMemRegionFree(MEMREGION_SYSTEM),
+                 (unsigned long)linearSpaceFree(),
+                 (unsigned long)osGetMemRegionFree(MEMREGION_APPLICATION));
+        log_step(buf);
+    }
+    fprintf(stderr, "[mc3] configuring guest RAM=%u MiB VRAM=%u MiB\n",
+            (unsigned)MC3_GUEST_RAM_MIB, (unsigned)(PSP_VRAM_SIZE >> 20));
+    if (psp_mem_configure(MC3_GUEST_RAM_MIB * 1024u * 1024u, PSP_VRAM_SIZE) != 0) {
+        log_step("FAIL: psp_mem_configure");
+        goto exit_app;
+    }
     log_step("allocating PSP memory map");
     if (psp_mem_init() != 0) {
         log_step("FAIL: PSP memory allocation");
         goto exit_app;
     }
     memory_ready = true;
+    fprintf(stderr, "[mc3] guest memory allocated: ram=%u vram=%u scratch=%u\n",
+            (unsigned)psp_mem_ram_size(), (unsigned)psp_mem_vram_size(),
+            (unsigned)PSP_SCRATCH_SIZE);
     psp_hle_init();
     psp_render_select("software");
     psp_io_set_root(MC3_SD_ROOT);
@@ -262,6 +295,8 @@ int main(void)
     log_step("registering translated code");
     psp_recomp_register();
     log_step("translated code registration complete");
+    fprintf(stderr, "[mc3] dispatch table entries=%lu bytes=%lu\n",
+            (unsigned long)psp_dispatch_count(), (unsigned long)psp_dispatch_bytes());
     if (!load_relocated_image(&module)) {
         log_step("FAIL: relocated image load");
         goto exit_app;
@@ -278,6 +313,13 @@ int main(void)
     log_step("entering translated module_start");
     fprintf(stderr, "[mc3] module_start returned %08lX\n",
             (unsigned long)psp_module_start(&module));
+    {
+        uint32_t hlo,hhi,hfree,hpeak,hmin;
+        psp_sysmem_stats(&hlo,&hhi,&hfree,&hpeak,&hmin);
+        fprintf(stderr, "[mc3] guest heap 0x%08lX..0x%08lX free=%lu peak=%lu min_free=%lu\n",
+                (unsigned long)hlo,(unsigned long)hhi,(unsigned long)hfree,
+                (unsigned long)hpeak,(unsigned long)hmin);
+    }
     while (aptMainLoop() && !psp_exit_requested()) {
         circlePosition stick;
         hidScanInput();

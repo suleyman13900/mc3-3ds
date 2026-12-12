@@ -183,6 +183,20 @@ int main(int argc, char **argv) {
     psp_hle_dump_counts(stderr, 40);
     fprintf(stderr, "dispatch table: %u entries, %u bytes\n",
             psp_dispatch_count(), psp_dispatch_bytes());
+    {
+        uint32_t hlo, hhi, hfree, hpeak, hmin;
+        uint32_t rlo, rhi, vlo, vhi;
+        psp_sysmem_stats(&hlo, &hhi, &hfree, &hpeak, &hmin);
+        psp_mem_touched_range(0, &rlo, &rhi);
+        psp_mem_touched_range(1, &vlo, &vhi);
+        fprintf(stderr, "guest heap: 0x%08X..0x%08X free=%u peak_used=%u min_free=%u\n",
+                hlo, hhi, hfree, hpeak, hmin);
+        fprintf(stderr, "guest ram touched: 0x%08X..0x%08X (%u bytes span)\n",
+                rlo, rhi, (rhi > rlo) ? (rhi - rlo) : 0);
+        fprintf(stderr, "guest vram touched: 0x%08X..0x%08X (%u bytes span)\n",
+                vlo, vhi, (vhi > vlo) ? (vhi - vlo) : 0);
+        fprintf(stderr, "bad accesses: %llu\n", (unsigned long long)psp_mem_bad_access);
+    }
     int capture_result = psp_display_capture(capture_path);
     if (getenv("PSPRECOMP_TRACE_DISPLAY"))
         fprintf(stderr, "display: final addr=0x%08X vblanks=%llu capture_result=%d\n",

@@ -46,7 +46,7 @@ index b55a5b8..17f6747 100644
  
  #ifdef __cplusplus
 diff --git a/include/psprecomp/hle.h b/include/psprecomp/hle.h
-index 0ec9898..82de3ef 100644
+index 0ec9898..0fc3b66 100644
 --- a/include/psprecomp/hle.h
 +++ b/include/psprecomp/hle.h
 @@ -163,6 +163,8 @@ void psp_io_init(void);
@@ -58,8 +58,20 @@ index 0ec9898..82de3ef 100644
  uint64_t psp_io_bytes_read(void);
  
  void psp_misc_init(void);
+@@ -280,6 +282,11 @@ uint32_t psp_sysmem_free(void);
+  * guest ever refers to them. */
+ uint32_t psp_sysmem_alloc(uint32_t size, int from_high);
+ void     psp_sysmem_release(uint32_t addr);
++/* Optional heap bounds override for a smaller RAM window. Call after
++ * psp_sysmem_init()/reset() and before guest allocations. */
++void psp_sysmem_configure(uint32_t lo, uint32_t hi);
++void psp_sysmem_stats(uint32_t *lo, uint32_t *hi, uint32_t *free_now,
++                      uint32_t *peak_used, uint32_t *min_free);
+ 
+ #ifdef __cplusplus
+ }
 diff --git a/include/psprecomp/mem.h b/include/psprecomp/mem.h
-index 5375bb3..50497e6 100644
+index 5375bb3..f68e58b 100644
 --- a/include/psprecomp/mem.h
 +++ b/include/psprecomp/mem.h
 @@ -47,6 +47,16 @@ extern psp_memory psp_mem;
@@ -79,6 +91,17 @@ index 5375bb3..50497e6 100644
  /* Map the loaded module's image.
   *
   * A relocatable PRX links at address 0, and the recompiled C has those
+@@ -87,6 +97,10 @@ void psp_write_f32(uint32_t addr, float val);
+ int psp_mem_write_block(uint32_t addr, const void *src, uint32_t len);
+ int psp_mem_read_block(void *dst, uint32_t addr, uint32_t len);
+ 
++/* Lowest/highest RAM or VRAM byte addresses touched by resolved accesses.
++ * *lo is 0xFFFFFFFF and *hi is 0 when no access was seen. */
++void psp_mem_touched_range(int vram, uint32_t *lo, uint32_t *hi);
++
+ #ifdef __cplusplus
+ }
+ #endif
 diff --git a/src/cpu.c b/src/cpu.c
 index 8cfeb68..6618d92 100644
 --- a/src/cpu.c
@@ -1148,7 +1171,7 @@ index c35feba..af15053 100644
      psp_hle_register(0x172D316E, "StdioForUser", "sceKernelStdin",  hle_Stdin);
      psp_hle_register(0xA6BAB2E9, "StdioForUser", "sceKernelStdout", hle_Stdout);
 diff --git a/src/hle/sysmem.c b/src/hle/sysmem.c
-index b084e6e..2d23a5e 100644
+index b084e6e..031509a 100644
 --- a/src/hle/sysmem.c
 +++ b/src/hle/sysmem.c
 @@ -15,6 +15,7 @@
@@ -1159,10 +1182,18 @@ index b084e6e..2d23a5e 100644
  #include <string.h>
  
  /* Placement policies, as passed in the `type` argument. */
-@@ -39,13 +40,27 @@ static mem_block g_block[MAX_BLOCKS];
+@@ -38,18 +39,56 @@ typedef struct {
+ static mem_block g_block[MAX_BLOCKS];
  static uint32_t  g_next_uid;
  static uint32_t  g_heap_lo, g_heap_hi;
++static uint32_t  g_heap_used_peak;
++static uint32_t  g_heap_min_free;
  
+-/* Default user heap. Modules load at 0x08800000 and are a few megabytes, so
+- * starting above them keeps the allocator from handing out memory the module
+- * itself occupies. A host that knows its real layout should narrow this. */
+-#define DEFAULT_HEAP_LO 0x08C00000u
+-#define DEFAULT_HEAP_HI (PSP_RAM_BASE + PSP_RAM_SIZE)
 +#define MAX_FPLS 64
 +#define FPL_UID_BASE 0x00020000u
 +typedef struct {
@@ -1174,12 +1205,19 @@ index b084e6e..2d23a5e 100644
 +static fpl g_fpl[MAX_FPLS];
 +static uint32_t g_next_fpl_uid;
 +
- /* Default user heap. Modules load at 0x08800000 and are a few megabytes, so
-  * starting above them keeps the allocator from handing out memory the module
-  * itself occupies. A host that knows its real layout should narrow this. */
--#define DEFAULT_HEAP_LO 0x08C00000u
++/* Default user heap. Modules load at 0x08800000; the default keeps the old
++ * 32 MiB layout (heap above the 24 MiB module span, up to the RAM end).
++ * psp_sysmem_configure() can move the bounds for a smaller RAM window. */
 +#define DEFAULT_HEAP_LO 0x09800000u
- #define DEFAULT_HEAP_HI (PSP_RAM_BASE + PSP_RAM_SIZE)
++
++static void sysmem_note_peak(void) {
++    uint32_t used = 0;
++    for (int i = 0; i < MAX_BLOCKS; i++)
++        if (g_block[i].used) used += g_block[i].size;
++    if (used > g_heap_used_peak) g_heap_used_peak = used;
++    uint32_t freeb = (g_heap_hi > g_heap_lo + used) ? (g_heap_hi - g_heap_lo - used) : 0;
++    if (freeb < g_heap_min_free) g_heap_min_free = freeb;
++}
  
  void psp_sysmem_reset(void) {
 +    for (int i = 0; i < MAX_FPLS; i++) free(g_fpl[i].allocated);
@@ -1188,7 +1226,70 @@ index b084e6e..2d23a5e 100644
      memset(g_block, 0, sizeof g_block);
      g_next_uid = UID_BASE;
      g_heap_lo = DEFAULT_HEAP_LO;
-@@ -261,6 +276,102 @@ static void hle_Printf(void) {
+-    g_heap_hi = DEFAULT_HEAP_HI;
++    g_heap_hi = PSP_RAM_BASE + psp_mem_ram_size();
++    if (g_heap_lo > g_heap_hi) g_heap_lo = g_heap_hi;
++    g_heap_used_peak = 0;
++    g_heap_min_free = g_heap_hi - g_heap_lo;
++}
++
++void psp_sysmem_configure(uint32_t lo, uint32_t hi) {
++    /* May be called before init; reset() will keep these if called after?
++     * No: reset sets defaults. So configure must be applied after reset/init
++     * or reset must respect it. We use explicit bounds and mark configured. */
++    if (hi < lo) hi = lo;
++    g_heap_lo = lo;
++    g_heap_hi = hi;
++    g_heap_used_peak = 0;
++    g_heap_min_free = g_heap_hi - g_heap_lo;
+ }
+ 
+ void psp_sysmem_init(void) { psp_sysmem_reset(); }
+@@ -121,6 +160,19 @@ uint32_t psp_sysmem_free(void) {
+     return (g_heap_hi - g_heap_lo) - used;
+ }
+ 
++void psp_sysmem_stats(uint32_t *lo, uint32_t *hi, uint32_t *free_now,
++                      uint32_t *peak_used, uint32_t *min_free) {
++    uint32_t used = 0;
++    for (int i = 0; i < MAX_BLOCKS; i++)
++        if (g_block[i].used) used += g_block[i].size;
++    uint32_t freeb = (g_heap_hi > g_heap_lo + used) ? (g_heap_hi - g_heap_lo - used) : 0;
++    if (lo) *lo = g_heap_lo;
++    if (hi) *hi = g_heap_hi;
++    if (free_now) *free_now = freeb;
++    if (peak_used) *peak_used = g_heap_used_peak > used ? g_heap_used_peak : used;
++    if (min_free) *min_free = g_heap_min_free < freeb ? g_heap_min_free : freeb;
++}
++
+ uint32_t psp_sysmem_alloc(uint32_t size, int from_high) {
+     uint32_t rounded = (size + 0xFF) & ~0xFFu;
+     if (!rounded) rounded = 0x100;
+@@ -137,6 +189,7 @@ uint32_t psp_sysmem_alloc(uint32_t size, int from_high) {
+             b->uid, b->addr, b->size, b->addr + b->size);
+     b->used = 1;
+     snprintf(b->name, sizeof b->name, "internal");
++    sysmem_note_peak();
+     return addr;
+ }
+ 
+@@ -194,6 +247,7 @@ static void hle_AllocPartitionMemory(void) {
+             b->uid, b->addr, b->size, b->addr + b->size);
+     b->used = 1;
+     psp_str(name_ptr, b->name, sizeof b->name);
++    sysmem_note_peak();
+ 
+     psp_ret(b->uid);
+ }
+@@ -202,6 +256,7 @@ static void hle_FreePartitionMemory(void) {
+     mem_block *b = find_uid(psp_arg(0));
+     if (!b) { psp_ret(SCE_KERNEL_ERROR_UNKNOWN_UID); return; }
+     b->used = 0;
++    sysmem_note_peak();
+     psp_ret(SCE_KERNEL_ERROR_OK);
+ }
+ 
+@@ -261,6 +316,102 @@ static void hle_Printf(void) {
   * down its out-of-memory path while the memory is right there. */
  static void hle_MaxFreeMemSize(void) { psp_ret(psp_sysmem_free()); }
  
@@ -1291,7 +1392,7 @@ index b084e6e..2d23a5e 100644
  void psp_sysmem_register(void) {
      /* NIDs are SHA-1(name)[0:4] little-endian; tests/test_hle.c verifies every
       * pair below, so a mistyped NID cannot survive. */
-@@ -271,4 +382,8 @@ void psp_sysmem_register(void) {
+@@ -271,4 +422,8 @@ void psp_sysmem_register(void) {
      psp_hle_register(0xF77D77CB, "SysMemUserForUser", "sceKernelSetCompilerVersion",   hle_SetCompilerVersion);
      psp_hle_register(0x13A5ABEF, "SysMemUserForUser", "sceKernelPrintf",               hle_Printf);
      psp_hle_register(0xA291F107, "SysMemUserForUser", "sceKernelMaxFreeMemSize",       hle_MaxFreeMemSize);
@@ -1301,10 +1402,18 @@ index b084e6e..2d23a5e 100644
 +    psp_hle_register(0xED1410E0, "ThreadManForUser", "sceKernelDeleteFpl",    hle_DeleteFpl);
  }
 diff --git a/src/hle/threadman.c b/src/hle/threadman.c
-index ba2ae51..308a24f 100644
+index ba2ae51..e48fa09 100644
 --- a/src/hle/threadman.c
 +++ b/src/hle/threadman.c
-@@ -127,6 +127,8 @@ typedef struct {
+@@ -61,6 +61,7 @@
+  */
+ 
+ #include "psprecomp/hle.h"
++#include "psprecomp/mem.h"
+ #include "psprecomp/dispatch.h"
+ 
+ #include <errno.h>
+@@ -127,6 +128,8 @@ typedef struct {
       * park_us(). Cleared by the thread itself on its first acquisition, so it
       * cannot outlive the thing it describes. */
      int      cpu_pending;
@@ -1313,7 +1422,7 @@ index ba2ae51..308a24f 100644
  
      /* Where this thread's registers live while it does not hold the CPU. */
      psp_cpu_state ctx;
-@@ -226,7 +228,7 @@ static int          g_cb_delivering;        /* re-entrance guard, see deliver_ca
+@@ -226,7 +229,7 @@ static int          g_cb_delivering;        /* re-entrance guard, see deliver_ca
  static psp_vpl       g_vpl[MAX_VPLS];
  static psp_vpl_block g_vplblk[MAX_VPL_BLOCKS];
  static uint32_t     g_next_uid;
@@ -1322,7 +1431,7 @@ index ba2ae51..308a24f 100644
  /* The host thread's own record. It has to be separate from g_current: the
   * thread that is ending clears g_current, and the next thread to run is then
   * left with no idea which record is its own -- which silently turns every park
-@@ -252,8 +254,8 @@ static int             g_baton_owned;
+@@ -252,8 +255,8 @@ static int             g_baton_owned;
   * parker reads it to decide whether it may take the CPU back (see the handover
   * below); a thread that is waiting there has nowhere else to be, so it takes
   * the baton as soon as it is free -- the wait cannot be a deadlock. */
@@ -1332,7 +1441,7 @@ index ba2ae51..308a24f 100644
  #endif
  static uint64_t        g_handovers;        /* parks that handed the CPU over */
  static uint64_t        g_handovers_expired;
-@@ -299,23 +301,48 @@ static uint64_t g_trace_n;
+@@ -299,23 +302,48 @@ static uint64_t g_trace_n;
  } while (0)
  
  #if PSPRECOMP_REAL_THREADS
@@ -1387,7 +1496,7 @@ index ba2ae51..308a24f 100644
  static void baton_release(void) {
      if (g_tls_depth == 0) return;
      if (--g_tls_depth) return;
-@@ -326,49 +353,6 @@ static void baton_release(void) {
+@@ -326,49 +354,6 @@ static void baton_release(void) {
      host_mutex_unlock(&g_baton_m);
  }
  
@@ -1437,7 +1546,7 @@ index ba2ae51..308a24f 100644
  /* Give the CPU away and wait to be woken, or for `timeout_us` of *virtual*
   * time. A zero timeout waits for a wakeup only; every caller inside the guest
   * passes a tick, so no wait can be unbounded in practice.
-@@ -389,9 +373,9 @@ static int park_us(uint64_t timeout_us) {
+@@ -389,9 +374,9 @@ static int park_us(uint64_t timeout_us) {
  
      TRACE_SCHED("park enter: depth=%d t=%s\n", depth, t ? t->name : "(none)");
      uint64_t takes0 = 0;
@@ -1449,7 +1558,7 @@ index ba2ae51..308a24f 100644
          g_baton_owned = 0;
          host_cond_broadcast(&g_baton_cv);
          host_mutex_unlock(&g_baton_m);
-@@ -417,23 +401,12 @@ static int park_us(uint64_t timeout_us) {
+@@ -417,23 +402,12 @@ static int park_us(uint64_t timeout_us) {
      }
  
      if (depth) {
@@ -1475,7 +1584,7 @@ index ba2ae51..308a24f 100644
      }
  
      if (timeout_us) g_vtime_us += timeout_us;
-@@ -444,6 +417,8 @@ static int park_us(uint64_t timeout_us) {
+@@ -444,6 +418,8 @@ static int park_us(uint64_t timeout_us) {
  }
  
  #else
@@ -1484,7 +1593,7 @@ index ba2ae51..308a24f 100644
  /* Inline mode has no host threads and never waits in real time. */
  static int park_us(uint64_t timeout_us) {
      g_vtime_us += timeout_us;
-@@ -460,6 +435,12 @@ static void trace_sched_enable(void) {
+@@ -460,6 +436,12 @@ static void trace_sched_enable(void) {
  static void wake_thread(psp_thread *t) {
      if (!t->wlock_ready) return;
      host_mutex_lock(&t->wlock);
@@ -1497,7 +1606,7 @@ index ba2ae51..308a24f 100644
      t->woken = 1;
      host_cond_signal(&t->wcv);
      host_mutex_unlock(&t->wlock);
-@@ -558,8 +539,8 @@ void psp_threadman_reset(void) {
+@@ -558,8 +540,8 @@ void psp_threadman_reset(void) {
      host_mutex_lock(&g_baton_m);
      g_baton_owned = 1;
      host_mutex_unlock(&g_baton_m);
@@ -1507,7 +1616,7 @@ index ba2ae51..308a24f 100644
  #endif
      g_tls_depth = 1;
      g_created = g_started = 0;
-@@ -586,6 +567,7 @@ static void boot_record(void) {
+@@ -586,6 +568,7 @@ static void boot_record(void) {
      psp_thread *t = &g_thread[MAX_THREADS - 1];
      t->uid = UID_BASE - 1;
      snprintf(t->name, sizeof t->name, "boot");
@@ -1515,7 +1624,7 @@ index ba2ae51..308a24f 100644
      t->state = TH_RUNNING;
      t->used = 1;
  
-@@ -782,7 +764,8 @@ static uint32_t wait_loop(int (*ready)(void *), void *ctx, uint64_t timeout_us,
+@@ -782,7 +765,8 @@ static uint32_t wait_loop(int (*ready)(void *), void *ctx, uint64_t timeout_us,
  static void *guest_thread_main(void *arg) {
      psp_thread *t = (psp_thread *)arg;
  
@@ -1525,15 +1634,20 @@ index ba2ae51..308a24f 100644
      g_tls_me = t;
      g_current = t;
  
-@@ -791,6 +774,7 @@ static void *guest_thread_main(void *arg) {
+@@ -791,6 +775,12 @@ static void *guest_thread_main(void *arg) {
       * set, everything else starts at zero. */
      psp_cpu_reset();
      psp_cpu.r[PSP_REG_GP] = t->gp;          /* as the kernel does: globals are $gp-relative */
-+    psp_cpu.r[26] = 0x09F00000u;            /* loader TCB; libc reent is at +4 */
++    {
++        uint32_t ram_end = PSP_RAM_BASE + psp_mem_ram_size();
++        uint32_t tcb = (ram_end < (PSP_RAM_BASE + PSP_RAM_SIZE))
++                     ? ((ram_end - 0x10000u) & ~0xFu) : 0x09F00000u;
++        psp_cpu.r[26] = tcb;            /* loader TCB; libc reent is at +4 */
++    }
      psp_cpu.r[PSP_REG_A0] = t->arglen;
      psp_cpu.r[PSP_REG_A1] = t->argp;
      /* Stack pointer starts at the top of the allocation, 16-byte aligned, with
-@@ -868,6 +852,13 @@ static void reap_deleted_threads(void) {
+@@ -868,6 +858,13 @@ static void reap_deleted_threads(void) {
  
  static void hle_CreateThread(void) {
      /* (name, entry, priority, stackSize, attr, option) */
@@ -1547,7 +1661,7 @@ index ba2ae51..308a24f 100644
      reap_deleted_threads();
      psp_thread *t = NULL;
      for (int i = 0; i < MAX_THREADS - 1; i++)
-@@ -875,11 +866,11 @@ static void hle_CreateThread(void) {
+@@ -875,11 +872,11 @@ static void hle_CreateThread(void) {
      if (!t) { psp_ret(SCE_KERNEL_ERROR_NO_MEMORY); return; }
  
      memset(t, 0, sizeof *t);
@@ -1564,7 +1678,7 @@ index ba2ae51..308a24f 100644
      t->gp         = psp_cpu.r[PSP_REG_GP];
  
      if (t->stack_size < 0x1000) t->stack_size = 0x1000;
-@@ -905,7 +896,10 @@ static void hle_CreateThread(void) {
+@@ -905,7 +902,10 @@ static void hle_CreateThread(void) {
  
  static void hle_StartThread(void) {
      /* (thid, arglen, argp) */
@@ -1576,17 +1690,22 @@ index ba2ae51..308a24f 100644
      if (!t) { psp_ret(SCE_KERNEL_ERROR_ILLEGAL_THID); return; }
  #if PSPRECOMP_REAL_THREADS
      if (t->host_live) { psp_ret(SCE_KERNEL_ERROR_ILLEGAL_THID); return; }
-@@ -922,7 +916,8 @@ static void hle_StartThread(void) {
+@@ -922,7 +922,13 @@ static void hle_StartThread(void) {
      g_tls_intr_depth = 0;
      g_current = g_tls_me = t;
      psp_cpu.r[PSP_REG_A0] = psp_arg(1);
 -    psp_cpu.r[PSP_REG_A1] = psp_arg(2);
 +    psp_cpu.r[PSP_REG_A1] = argp;
-+    psp_cpu.r[26] = 0x09F00000u;
++    {
++        uint32_t ram_end = PSP_RAM_BASE + psp_mem_ram_size();
++        uint32_t tcb = (ram_end < (PSP_RAM_BASE + PSP_RAM_SIZE))
++                     ? ((ram_end - 0x10000u) & ~0xFu) : 0x09F00000u;
++        psp_cpu.r[26] = tcb;
++    }
      psp_cpu.r[PSP_REG_SP] = (t->stack_base + t->stack_size - 64) & ~15u;
      psp_cpu.r[PSP_REG_RA] = 0;
      t->state = TH_RUNNING;
-@@ -949,13 +944,17 @@ static void hle_StartThread(void) {
+@@ -949,13 +955,17 @@ static void hle_StartThread(void) {
  #endif
  #if PSPRECOMP_REAL_THREADS
  
@@ -1606,7 +1725,7 @@ index ba2ae51..308a24f 100644
  
      t->exited = t->terminated = t->delete_after = 0;
      int rc = host_thread_create(&t->host, HOST_STACK_BYTES, guest_thread_main, t);
-@@ -1176,6 +1175,29 @@ static void hle_GetSystemTimeWide(void) {
+@@ -1176,6 +1186,29 @@ static void hle_GetSystemTimeWide(void) {
      psp_cpu.r[PSP_REG_V1] = (uint32_t)(us >> 32);
  }
  
@@ -1636,7 +1755,7 @@ index ba2ae51..308a24f 100644
  /* ---- semaphores ---------------------------------------------------------- */
  
  static psp_sema *find_sema(uint32_t id) {
-@@ -1666,6 +1688,8 @@ void psp_threadman_register(void) {
+@@ -1666,6 +1699,8 @@ void psp_threadman_register(void) {
  
      psp_hle_register(0xDB738F35, "ThreadManForUser", "sceKernelGetSystemTime",           hle_GetSystemTime);
      psp_hle_register(0x82BC5777, "ThreadManForUser", "sceKernelGetSystemTimeWide",       hle_GetSystemTimeWide);
@@ -1646,10 +1765,10 @@ index ba2ae51..308a24f 100644
      psp_hle_register(0xD6DA4BA1, "ThreadManForUser", "sceKernelCreateSema",              hle_CreateSema);
      psp_hle_register(0x28B6489C, "ThreadManForUser", "sceKernelDeleteSema",              hle_DeleteSema);
 diff --git a/src/mem.c b/src/mem.c
-index 99da3ec..0ba6739 100644
+index 99da3ec..5b23995 100644
 --- a/src/mem.c
 +++ b/src/mem.c
-@@ -9,6 +9,15 @@
+@@ -9,6 +9,20 @@
  
  psp_memory psp_mem;
  uint64_t   psp_mem_bad_access;
@@ -1662,10 +1781,15 @@ index 99da3ec..0ba6739 100644
 +/* Region sizes in effect. psp_mem_configure() may lower them before init. */
 +static uint32_t g_ram_size = PSP_RAM_SIZE;
 +static uint32_t g_vram_size = PSP_VRAM_SIZE;
++/* Touched-range tracking for port memory budgeting (RAM/VRAM only). */
++static uint32_t g_ram_touch_lo = 0xFFFFFFFFu;
++static uint32_t g_ram_touch_hi = 0;
++static uint32_t g_vram_touch_lo = 0xFFFFFFFFu;
++static uint32_t g_vram_touch_hi = 0;
  
  /* Watch writes to one address. "Which code writes this word" is a question
   * that came up repeatedly and could only be answered by guessing; the write
-@@ -76,9 +85,20 @@ static void bad_access(uint32_t addr, int write, int width) {
+@@ -76,35 +90,78 @@ static void bad_access(uint32_t addr, int write, int width) {
      psp_mem_bad_access++;
  }
  
@@ -1680,6 +1804,13 @@ index 99da3ec..0ba6739 100644
 +uint32_t psp_mem_ram_size(void)  { return g_ram_size; }
 +uint32_t psp_mem_vram_size(void) { return g_vram_size; }
 +
++static void touch_range(uint32_t addr, uint32_t size,
++                         uint32_t *lo, uint32_t *hi) {
++    if (addr < *lo) *lo = addr;
++    uint32_t end = addr + size;
++    if (end > *hi) *hi = end;
++}
++
  int psp_mem_init(void) {
 -    psp_mem.ram     = (uint8_t *)calloc(1, PSP_RAM_SIZE);
 -    psp_mem.vram    = (uint8_t *)calloc(1, PSP_VRAM_SIZE);
@@ -1688,7 +1819,21 @@ index 99da3ec..0ba6739 100644
      psp_mem.scratch = (uint8_t *)calloc(1, PSP_SCRATCH_SIZE);
      if (!psp_mem.ram || !psp_mem.vram || !psp_mem.scratch) {
          psp_mem_free();
-@@ -93,18 +113,36 @@ void psp_mem_free(void) {
+         return -1;
+     }
+     psp_mem_bad_access = 0;
++    g_ram_touch_lo = 0xFFFFFFFFu; g_ram_touch_hi = 0;
++    g_vram_touch_lo = 0xFFFFFFFFu; g_vram_touch_hi = 0;
+     return 0;
+ }
+ 
++void psp_mem_touched_range(int vram, uint32_t *lo, uint32_t *hi) {
++    if (vram) { *lo = g_vram_touch_lo; *hi = g_vram_touch_hi; }
++    else { *lo = g_ram_touch_lo; *hi = g_ram_touch_hi; }
++}
++
+ void psp_mem_free(void) {
+     free(psp_mem.ram);
      free(psp_mem.vram);
      free(psp_mem.scratch);
      psp_mem.ram = psp_mem.vram = psp_mem.scratch = NULL;
@@ -1732,7 +1877,7 @@ index 99da3ec..0ba6739 100644
      return 0;
  }
  
-@@ -120,14 +158,14 @@ void *psp_mem_ptr(uint32_t addr, uint32_t size) {
+@@ -120,14 +177,16 @@ void *psp_mem_ptr(uint32_t addr, uint32_t size) {
          return g_module + off;
      }
  
@@ -1741,6 +1886,7 @@ index 99da3ec..0ba6739 100644
          uint32_t off = a - PSP_RAM_BASE;
 -        if (off + size > PSP_RAM_SIZE) return NULL;   /* straddles the end */
 +        if (off + size > g_ram_size) return NULL;   /* straddles the end */
++        touch_range(a, size, &g_ram_touch_lo, &g_ram_touch_hi);
          return psp_mem.ram + off;
      }
 -    if (a >= PSP_VRAM_BASE && a < PSP_VRAM_BASE + PSP_VRAM_SIZE) {
@@ -1748,26 +1894,75 @@ index 99da3ec..0ba6739 100644
          uint32_t off = a - PSP_VRAM_BASE;
 -        if (off + size > PSP_VRAM_SIZE) return NULL;
 +        if (off + size > g_vram_size) return NULL;
++        touch_range(a, size, &g_vram_touch_lo, &g_vram_touch_hi);
          return psp_mem.vram + off;
      }
      if (a >= PSP_SCRATCH_BASE && a < PSP_SCRATCH_BASE + PSP_SCRATCH_SIZE) {
 diff --git a/src/module.c b/src/module.c
-index 7e4aff8..e068340 100644
+index 7e4aff8..92badf6 100644
 --- a/src/module.c
 +++ b/src/module.c
-@@ -76,9 +76,9 @@ int psp_module_load(const char *path, uint32_t span, psp_module *m) {
+@@ -5,6 +5,7 @@
+ #include "psprecomp/cpu.h"
+ #include "psprecomp/ctors.h"
+ #include "psprecomp/dispatch.h"
++#include "psprecomp/hle.h"
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -74,19 +75,44 @@ int psp_module_load(const char *path, uint32_t span, psp_module *m) {
+ /* The loader's leftovers. $k0 is the thread pointer: libc reaches its
+  * per-thread reent, and through it the heap, at *(k0 + 4). The stack is only
   * module_start's, which returns once it has started the game's threads.
-  * ponytail: fixed addresses, proven on WTF; take them from sysmem if a title
-  * minds. */
+- * ponytail: fixed addresses, proven on WTF; take them from sysmem if a title
+- * minds. */
 -#define START_STACK 0x08F00000u
 -#define TCB_ADDR    0x08800000u
 -#define REENT_ADDR  0x08800100u
-+#define START_STACK 0x09FF0000u
-+#define TCB_ADDR    0x09F00000u
-+#define REENT_ADDR  0x09F00100u
++ *
++ * Default 32 MiB layout keeps the proven fixed addresses. A smaller RAM window
++ * (measured experiment) moves them inside the window and places the heap
++ * between the module image and the reserved top area. */
++#define DEFAULT_START_STACK 0x09FF0000u
++#define DEFAULT_TCB_ADDR    0x09F00000u
++#define DEFAULT_REENT_ADDR  0x09F00100u
  
  uint32_t psp_module_start(const psp_module *m) {
++    uint32_t ram_end = PSP_RAM_BASE + psp_mem_ram_size();
++    uint32_t tcb = DEFAULT_TCB_ADDR;
++    uint32_t reent = DEFAULT_REENT_ADDR;
++    uint32_t sp = DEFAULT_START_STACK;
++    uint32_t heap_lo = 0x09800000u;
++    uint32_t heap_hi = ram_end;
++
++    if (ram_end < (PSP_RAM_BASE + PSP_RAM_SIZE)) {
++        /* Small-window experiment: reserve top 64KB for TCB/reent/start stack.
++         * Heap starts after the module image. This only works if the module
++         * leaves enough room inside the smaller window. */
++        tcb = (ram_end - 0x10000u) & ~0xFu;
++        reent = tcb + 0x100u;
++        sp = (ram_end - 0x1000u) & ~0xFu;
++        heap_lo = (m->image_end + 0x1000u) & ~0xFFFu;
++        heap_hi = tcb;
++        if (heap_hi > ram_end) heap_hi = ram_end;
++        if (heap_lo > heap_hi) heap_lo = heap_hi;
++        fprintf(stderr, "[mem] small-window layout: ram_end=0x%08X heap=0x%08X..0x%08X tcb=0x%08X sp=0x%08X\n",
++                ram_end, heap_lo, heap_hi, tcb, sp);
++    }
++    psp_sysmem_configure(heap_lo, heap_hi);
++
      psp_cpu.r[PSP_REG_GP] = m->gp;
+-    psp_cpu.r[PSP_REG_SP] = START_STACK;
++    psp_cpu.r[PSP_REG_SP] = sp;
+     psp_cpu.r[PSP_REG_A0] = 0;
+     psp_cpu.r[PSP_REG_A1] = 0;
+-    psp_cpu.r[26] = TCB_ADDR;                   /* $k0 */
+-    psp_write32(TCB_ADDR + 4, REENT_ADDR);
++    psp_cpu.r[26] = tcb;                        /* $k0 */
++    psp_write32(tcb + 4, reent);
+     if (m->ctors) psp_ctors_run(m->ctors);
+     psp_call_from_host(m->entry);
+     return psp_cpu.r[PSP_REG_V0];
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
 index ab8fc88..1ef594d 100644
 --- a/tests/CMakeLists.txt
