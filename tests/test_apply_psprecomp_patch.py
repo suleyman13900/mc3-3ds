@@ -104,7 +104,7 @@ class RepositoryPatchTests(unittest.TestCase):
     def test_repository_patch_matches_declared_file_set(self):
         patch = PROJECT_ROOT / "recomp/patches/psprecomp-mc3.patch"
         files = PATCHER.patch_files(patch)
-        self.assertEqual(len(files), 19)
+        self.assertEqual(len(files), 23)
         self.assertEqual(set(files), set(PATCHER.EXPECTED_FILES))
         self.assertEqual(len(files), len(set(files)))
 

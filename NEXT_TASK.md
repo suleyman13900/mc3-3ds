@@ -3,13 +3,26 @@
 ## Current checkpoint (2026-12-12)
 
 - Runtime changes are now a git patch, not anchor scripts. `recomp/patches/psprecomp-mc3.patch`
-  is a 19-file diff against `sp00nznet/psprecomp@14749c1`; `tools/apply_psprecomp_patch.py`
+  is a 23-file diff against `sp00nznet/psprecomp@14749c1`; `tools/apply_psprecomp_patch.py`
   clones that commit into `recomp-local/toolkit/psprecomp-patched`, applies the patch,
   and fails closed on a wrong commit, a failed hunk, an unexpected file, or a missing
-  symbol. `recomp/pc/build.sh` uses it and then runs `--check-only`.
-- The patched fresh-clone PC host reproduces the recorded title frame: 27 GE lists,
-  103,027 commands, 7,865,808 pixels, 8,486,912 I/O bytes, and a 480x272 PPM with
-  90,329 non-zero bytes. `tools/check_title_frame.py` passes on it.
+  symbol. `recomp/pc/build.sh` and `tools/build_mc3_arm32.sh` use it and then run
+  `--check-only`.
+- The dispatch table is now two sorted parallel arrays instead of a hash table: 121,013
+  entries cost 968,104 bytes (0.92 MiB) on 32-bit instead of 3.0 MiB, with the same
+  duplicate-resolution rules. `tests/test_dispatch_table.c` covers the semantics and the
+  compact layout; the PC host reports the exact table size.
+- `psp_mem_map_module()` aliases the PSP RAM buffer when the module range is inside it,
+  removing the extra 24 MiB image allocation. `psp_mem_configure()` plus
+  `PSPRECOMP_RAM_MIB`/`PSPRECOMP_VRAM_MIB` allow a measured region-size experiment.
+- The patched fresh-clone PC host reproduces the recorded title frame byte-for-byte:
+  27 GE lists, 103,027 commands, 7,865,808 pixels, 8,486,912 I/O bytes, and the same
+  480x272 PPM with 90,329 non-zero bytes. `tools/check_title_frame.py` passes on it.
+- A measured 24 MiB guest RAM run fails immediately: the window would end at
+  `0x09800000`, where the guest heap starts, and the TCB (`0x09F00000`) and
+  `module_start` stack (`0x09FF0000`) are above it. First bad writes are `0x09F00004`
+  and `0x09FEFFF0`. The 24 MiB module span plus the 8 MiB heap/stack needs the full
+  32 MiB window; 32 MiB stays until the module itself is smaller.
 - Title captures only work when the UMD image path is ASCII and relative (hard link or
   junction); a path under a non-ASCII user name fails silently and shows `I/O bytes read: 0`.
   A zero read count means the environment is wrong, not the runtime.
@@ -17,9 +30,9 @@
 
 ### Next
 
-1. Rebuild the dispatch table as a sorted table and re-measure the 24 MiB guest layout;
-   keep 32 MiB as the fallback until a run proves 24 MiB.
-2. Then trace the untranslated VFPU operations (`0x08047AA4`, `floor.w.s`, `ceil.w.s`)
+1. Shrink the relocated module span below 16 MiB (reachable-code link or overlays) before
+   another 24 MiB attempt; do not lower the reservation first.
+2. Trace the untranslated VFPU operations (`0x08047AA4`, `floor.w.s`, `ceil.w.s`)
    against documented PSPSDK semantics before changing anything.
 3. Keep assets local; no playability, parity, or Old 3DS performance claims.
 

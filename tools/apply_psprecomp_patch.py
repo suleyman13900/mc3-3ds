@@ -19,7 +19,9 @@ It never touches game data.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -34,7 +36,9 @@ DEFAULT_DEST = PROJECT_ROOT / "recomp-local" / "toolkit" / "psprecomp-patched"
 # list has to be reviewed, so the check is deliberately explicit.
 EXPECTED_FILES = frozenset({
     "include/psprecomp/cpu.h",
+    "include/psprecomp/dispatch.h",
     "include/psprecomp/hle.h",
+    "include/psprecomp/mem.h",
     "src/cpu.c",
     "src/dispatch.c",
     "src/hle/display.c",
@@ -47,11 +51,13 @@ EXPECTED_FILES = frozenset({
     "src/hle/threadman.c",
     "src/mem.c",
     "src/module.c",
+    "tests/CMakeLists.txt",
     "tests/test_hle.c",
     "tests/test_io_open.c",
     "tests/test_io_stat.c",
     "tests/test_module.c",
     "tests/test_scheduler.c",
+    "tests/test_dispatch_table.c",
 })
 
 # Symbols the rest of the project depends on; checked after applying so a
@@ -136,6 +142,14 @@ def verify_symbols(dest: Path) -> None:
             raise PatchError(f"{rel} does not contain {symbol} after the patch")
 
 
+def remove_tree(path: Path) -> None:
+    """Delete a checkout, including read-only files git leaves behind."""
+    def make_writable(func, target, _exc):
+        os.chmod(target, stat.S_IWRITE)
+        func(target)
+    shutil.rmtree(path, onerror=make_writable)
+
+
 def prepare(dest: Path, patch: Path, repo: str = UPSTREAM,
             commit: str = PINNED_COMMIT, refresh: bool = False) -> str:
     """Bring ``dest`` to 'pinned checkout + patch'. Returns a status word."""
@@ -149,7 +163,7 @@ def prepare(dest: Path, patch: Path, repo: str = UPSTREAM,
                          + ", ".join(sorted(unexpected)))
 
     if refresh and dest.exists():
-        shutil.rmtree(dest)
+        remove_tree(dest)
 
     status = "already applied"
     if not (dest / ".git").exists():

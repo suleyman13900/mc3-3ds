@@ -28,6 +28,23 @@ index 0ba25f8..5d3a7b7 100644
  
  /* Write a GPR, honouring the hardwired-zero rule for $zero. Generated code
   * calls this rather than assigning r[] directly, so a stray write to $zero
+diff --git a/include/psprecomp/dispatch.h b/include/psprecomp/dispatch.h
+index b55a5b8..17f6747 100644
+--- a/include/psprecomp/dispatch.h
++++ b/include/psprecomp/dispatch.h
+@@ -150,6 +150,12 @@ void psp_set_miss_handler(psp_miss_fn_t fn);
+ uint32_t psp_dispatch_count(void);
+ uint64_t psp_dispatch_misses(void);
+ 
++/* Bytes currently held by the dispatch table: two parallel arrays, one address
++ * and one function pointer per registered address (8 bytes per entry on a
++ * 32-bit target). The table is compacted to the live count on first lookup, so
++ * this is also the number a memory budget should account for. */
++uint32_t psp_dispatch_bytes(void);
++
+ void psp_dispatch_reset(void);
+ 
+ #ifdef __cplusplus
 diff --git a/include/psprecomp/hle.h b/include/psprecomp/hle.h
 index 0ec9898..82de3ef 100644
 --- a/include/psprecomp/hle.h
@@ -41,6 +58,27 @@ index 0ec9898..82de3ef 100644
  uint64_t psp_io_bytes_read(void);
  
  void psp_misc_init(void);
+diff --git a/include/psprecomp/mem.h b/include/psprecomp/mem.h
+index 5375bb3..50497e6 100644
+--- a/include/psprecomp/mem.h
++++ b/include/psprecomp/mem.h
+@@ -47,6 +47,16 @@ extern psp_memory psp_mem;
+ int  psp_mem_init(void);
+ void psp_mem_free(void);
+ 
++/* Region sizes in effect. Defaults are the full PSP sizes; a port can lower
++ * them for a measured experiment. */
++uint32_t psp_mem_ram_size(void);
++uint32_t psp_mem_vram_size(void);
++
++/* Set smaller regions before psp_mem_init(). Only for a measured experiment:
++ * too small a window turns a valid guest address into a counted bad access.
++ * Returns -1 once memory is allocated, or for a zero size. */
++int psp_mem_configure(uint32_t ram_size, uint32_t vram_size);
++
+ /* Map the loaded module's image.
+  *
+  * A relocatable PRX links at address 0, and the recompiled C has those
 diff --git a/src/cpu.c b/src/cpu.c
 index 8cfeb68..6618d92 100644
 --- a/src/cpu.c
@@ -58,10 +96,287 @@ index 8cfeb68..6618d92 100644
  const char *const psp_reg_names[PSP_NUM_GPR] = {
      "zero","at","v0","v1","a0","a1","a2","a3",
 diff --git a/src/dispatch.c b/src/dispatch.c
-index 5f4b270..596c621 100644
+index 5f4b270..08c15ae 100644
 --- a/src/dispatch.c
 +++ b/src/dispatch.c
-@@ -238,6 +238,8 @@ CALL_FRAME_NOINLINE void psp_call_guest_fn(psp_fn_t fn, uint32_t return_site) {
+@@ -7,20 +7,32 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
+-/* An open-addressed hash table. A module has a few thousand functions and
+- * lookups happen on every indirect call, so this wants to be cheap; addresses
+- * are 4-aligned and densely clustered, which a power-of-two table with a
+- * multiplicative hash handles well. */
+-
+-typedef struct {
+-    uint32_t addr;
+-    psp_fn_t fn;
+-    int      used;
+-} slot;
+-
+-static slot   *g_table;
+-static uint32_t g_cap;      /* always a power of two */
+-static uint32_t g_count;
++/* A sorted array, not a hash table.
++ *
++ * A full MC3 registration pass is 121,013 entries (28,516 functions plus
++ * 92,497 interior labels), and on a 3DS every byte of that is budget. The
++ * open-addressed table needed 262,144 slots at its 0.75 load factor and stored
++ * addr + fn + used, which is 3.0 MiB. Two parallel arrays sorted by address
++ * hold exactly the registered entries: 8 bytes each on 32-bit, 0.92 MiB for
++ * the same set. Indirect calls are rare (most `jal` becomes a direct C call),
++ * so a binary search is cheap enough and the memory is not.
++ *
++ * Registration order is not sorted (the emitter walks its own tables), so
++ * entries are appended during registration and the array is sorted lazily on
++ * the first lookup after a change. A registration that duplicates an address
++ * is resolved the way the old table resolved it: a function entry wins over an
++ * interior label, the last function registration wins, and the first label
++ * registration wins. The low bit of the stored address carries "this was a function entry"
++ * while the table is unsorted; entries are 4-aligned, so the bit is free.
++ * After finalisation the bit is cleared. */
++
++#define ADDR_FUNCTION 0x1u
++
++static uint32_t *g_addr;
++static psp_fn_t *g_fn;
++static uint32_t  g_count;
++static uint32_t  g_cap;
++static int       g_sorted = 1;
+ static uint64_t g_misses;
+ static psp_miss_fn_t g_miss;
+ static psp_miss_ctx_fn_t g_miss_ctx;
+@@ -28,43 +40,165 @@ static psp_miss_ctx_fn_t g_miss_ctx;
+ void psp_set_miss_context(psp_miss_ctx_fn_t fn) { g_miss_ctx = fn; }
+ void psp_miss_context(void) { if (g_miss_ctx) g_miss_ctx(); }
+ 
+-static uint32_t hash_addr(uint32_t a) {
+-    /* Knuth multiplicative. The low two bits are always zero, so shift them
+-     * out first or a quarter of the table would never be used. */
+-    return (a >> 2) * 2654435761u;
++static int grow_table(void) {
++    uint32_t ncap = g_cap ? g_cap * 2u : 4096u;
++    uint32_t *na = (uint32_t *)malloc((size_t)ncap * sizeof *na);
++    psp_fn_t *nf = (psp_fn_t *)malloc((size_t)ncap * sizeof *nf);
++    if (!na || !nf) { free(na); free(nf); return -1; }
++    if (g_count) {
++        memcpy(na, g_addr, (size_t)g_count * sizeof *na);
++        memcpy(nf, g_fn, (size_t)g_count * sizeof *nf);
++    }
++    free(g_addr);
++    free(g_fn);
++    g_addr = na;
++    g_fn = nf;
++    g_cap = ncap;
++    return 0;
+ }
+ 
+-static void grow(void) {
+-    uint32_t ncap = g_cap ? g_cap * 2 : 4096;
+-    slot *nt = (slot *)calloc(ncap, sizeof *nt);
+-    if (!nt) return;
++/* First index whose address is >= addr. Only valid while sorted. */
++static uint32_t find_slot(uint32_t addr) {
++    uint32_t lo = 0, hi = g_count;
++    while (lo < hi) {
++        uint32_t mid = lo + (hi - lo) / 2u;
++        uint32_t at = g_addr[mid] & ~ADDR_FUNCTION;
++        if (at < addr) lo = mid + 1u; else hi = mid;
++    }
++    return lo;
++}
+ 
+-    for (uint32_t i = 0; i < g_cap; i++) {
+-        if (!g_table[i].used) continue;
+-        uint32_t m = ncap - 1;
+-        uint32_t j = hash_addr(g_table[i].addr) & m;
+-        while (nt[j].used) j = (j + 1) & m;
+-        nt[j] = g_table[i];
++static int compare_entries(const void *pa, const void *pb) {
++    uint32_t a = *(const uint32_t *)pa;
++    uint32_t b = *(const uint32_t *)pb;
++    uint32_t aa = a & ~ADDR_FUNCTION, ba = b & ~ADDR_FUNCTION;
++    if (aa != ba) return aa < ba ? -1 : 1;
++    /* Labels first, functions last: a function at an address overrides an
++     * interior label there. */
++    return (int)(a & ADDR_FUNCTION) - (int)(b & ADDR_FUNCTION);
++}
++
++/* Drop duplicate addresses and keep the winning function per address. Requires
++ * the address array to be sorted. */
++static void compact_table(void) {
++    uint32_t out = 0;
++    for (uint32_t i = 0; i < g_count; ) {
++        uint32_t j = i + 1u;
++        uint32_t key = g_addr[i] & ~ADDR_FUNCTION;
++        while (j < g_count && (g_addr[j] & ~ADDR_FUNCTION) == key) j++;
++        uint32_t pick = (g_addr[j - 1u] & ADDR_FUNCTION) ? j - 1u : i;
++        psp_fn_t fn = g_fn[pick];
++        g_addr[out] = key;
++        g_fn[out] = fn;
++        out++;
++        i = j;
+     }
+-    free(g_table);
+-    g_table = nt;
+-    g_cap = ncap;
++    g_count = out;
+ }
+ 
+-void psp_register(uint32_t addr, psp_fn_t fn) {
+-    if (!g_table || (g_count + 1) * 4 >= g_cap * 3) grow();   /* keep load < 0.75 */
+-    if (!g_table) return;
+-
+-    uint32_t m = g_cap - 1;
+-    uint32_t j = hash_addr(addr) & m;
+-    while (g_table[j].used) {
+-        if (g_table[j].addr == addr) { g_table[j].fn = fn; return; }  /* replace */
+-        j = (j + 1) & m;
++static void sort_table(void) {
++    const uint32_t n = g_count;
++    if (n < 2) { compact_table(); return; }
++
++    /* A stable merge sort: "last function registration wins" is a real
++     * ordering rule, and qsort does not promise one. The second pair of arrays
++     * is the merge buffer; it is released as soon as the sort ends. */
++    uint32_t *temp_addr = (uint32_t *)malloc((size_t)n * sizeof *temp_addr);
++    psp_fn_t *temp_fn = (psp_fn_t *)malloc((size_t)n * sizeof *temp_fn);
++    if (!temp_addr || !temp_fn) {
++        /* Out of memory for the merge buffer is not a reason to refuse to run:
++         * qsort orders the addresses, only equal-address order becomes
++         * unspecified. Duplicates are rare (generated code registers one entry
++         * per address). */
++        free(temp_addr);
++        free(temp_fn);
++        qsort(g_addr, n, sizeof *g_addr, compare_entries);
++        compact_table();
++        return;
+     }
+-    g_table[j].addr = addr;
+-    g_table[j].fn = fn;
+-    g_table[j].used = 1;
++
++    uint32_t *src_addr = g_addr;
++    psp_fn_t *src_fn = g_fn;
++    uint32_t *dst_addr = temp_addr;
++    psp_fn_t *dst_fn = temp_fn;
++
++    for (uint32_t width = 1; width < n; width *= 2u) {
++        for (uint32_t lo = 0; lo < n; lo += 2u * width) {
++            uint32_t mid = lo + width < n ? lo + width : n;
++            uint32_t hi = lo + 2u * width < n ? lo + 2u * width : n;
++            uint32_t i = lo, j = mid, k = lo;
++            while (i < mid && j < hi) {
++                uint32_t ai = src_addr[i] & ~ADDR_FUNCTION;
++                uint32_t aj = src_addr[j] & ~ADDR_FUNCTION;
++                int take_left = ai < aj ||
++                    (ai == aj && (src_addr[i] & ADDR_FUNCTION) <= (src_addr[j] & ADDR_FUNCTION));
++                if (take_left) {
++                    dst_addr[k] = src_addr[i];
++                    dst_fn[k] = src_fn[i];
++                    i++;
++                } else {
++                    dst_addr[k] = src_addr[j];
++                    dst_fn[k] = src_fn[j];
++                    j++;
++                }
++                k++;
++            }
++            while (i < mid) { dst_addr[k] = src_addr[i]; dst_fn[k] = src_fn[i]; i++; k++; }
++            while (j < hi)  { dst_addr[k] = src_addr[j]; dst_fn[k] = src_fn[j]; j++; k++; }
++        }
++        uint32_t *swap_addr = src_addr; src_addr = dst_addr; dst_addr = swap_addr;
++        psp_fn_t *swap_fn = src_fn; src_fn = dst_fn; dst_fn = swap_fn;
++    }
++    free(dst_addr);
++    free(dst_fn);
++    g_addr = src_addr;
++    g_fn = src_fn;
++    compact_table();
++}
++
++static void finalize_table(void) {
++    if (g_sorted) return;
++    sort_table();
++    /* Shrink to the live entry count. Growth doubles, so the array would
++     * otherwise keep up to 50% dead capacity for the life of the process. */
++    if (g_count < g_cap) {
++        if (!g_count) {
++            free(g_addr); free(g_fn);
++            g_addr = NULL; g_fn = NULL; g_cap = 0;
++        } else {
++            uint32_t *na = (uint32_t *)malloc((size_t)g_count * sizeof *na);
++            psp_fn_t *nf = (psp_fn_t *)malloc((size_t)g_count * sizeof *nf);
++            if (na && nf) {
++                memcpy(na, g_addr, (size_t)g_count * sizeof *na);
++                memcpy(nf, g_fn, (size_t)g_count * sizeof *nf);
++                free(g_addr); free(g_fn);
++                g_addr = na; g_fn = nf; g_cap = g_count;
++            } else {
++                free(na); free(nf);
++            }
++        }
++    }
++    g_sorted = 1;
++}
++
++static void insert_entry(uint32_t addr, psp_fn_t fn, int label) {
++    addr &= ~ADDR_FUNCTION;
++    if (g_sorted) {
++        uint32_t i = find_slot(addr);
++        if (i < g_count && (g_addr[i] & ~ADDR_FUNCTION) == addr) {
++            if (!label) g_fn[i] = fn;     /* a function replaces what is there */
++            return;                       /* a label never replaces */
++        }
++    }
++    if (g_count == g_cap && grow_table() != 0) return;
++    g_addr[g_count] = addr | (label ? 0u : ADDR_FUNCTION);
++    g_fn[g_count] = fn;
+     g_count++;
++    g_sorted = 0;
++}
++
++void psp_register(uint32_t addr, psp_fn_t fn) {
++    insert_entry(addr, fn, 0);
+ }
+ 
+ /* Register an interior label -- a block in the middle of a function that some
+@@ -72,29 +206,14 @@ void psp_register(uint32_t addr, psp_fn_t fn) {
+  * function entry runs the whole function, a label thunk enters partway through,
+  * and if an address is both then the entry is the correct answer. */
+ void psp_register_label(uint32_t addr, psp_fn_t fn) {
+-    if (!g_table || (g_count + 1) * 4 >= g_cap * 3) grow();
+-    if (!g_table) return;
+-
+-    uint32_t m = g_cap - 1;
+-    uint32_t j = hash_addr(addr) & m;
+-    while (g_table[j].used) {
+-        if (g_table[j].addr == addr) return;      /* already known: keep it */
+-        j = (j + 1) & m;
+-    }
+-    g_table[j].addr = addr;
+-    g_table[j].fn = fn;
+-    g_table[j].used = 1;
+-    g_count++;
++    insert_entry(addr, fn, 1);
+ }
+ 
+ psp_fn_t psp_lookup(uint32_t addr) {
+-    if (!g_table) return NULL;
+-    uint32_t m = g_cap - 1;
+-    uint32_t j = hash_addr(addr) & m;
+-    while (g_table[j].used) {
+-        if (g_table[j].addr == addr) return g_table[j].fn;
+-        j = (j + 1) & m;
+-    }
++    finalize_table();
++    addr &= ~ADDR_FUNCTION;
++    uint32_t i = find_slot(addr);
++    if (i < g_count && (g_addr[i] & ~ADDR_FUNCTION) == addr) return g_fn[i];
+     return NULL;
+ }
+ 
+@@ -238,6 +357,8 @@ CALL_FRAME_NOINLINE void psp_call_guest_fn(psp_fn_t fn, uint32_t return_site) {
  }
  
  CALL_FRAME_NOINLINE void psp_call_guest_addr(uint32_t addr, uint32_t return_site) {
@@ -70,7 +385,7 @@ index 5f4b270..596c621 100644
      psp_frame f = { return_site, psp_cpu.frame };
      psp_cpu.frame = &f;
      psp_dispatch(addr);
-@@ -247,7 +249,7 @@ CALL_FRAME_NOINLINE void psp_call_guest_addr(uint32_t addr, uint32_t return_site
+@@ -247,7 +368,7 @@ CALL_FRAME_NOINLINE void psp_call_guest_addr(uint32_t addr, uint32_t return_site
  
  int psp_ra_is_jump(uint32_t ra) {
      const psp_frame *f = psp_cpu.frame;
@@ -79,7 +394,7 @@ index 5f4b270..596c621 100644
      for (const psp_frame *g = f->prev; g && g->ret; g = g->prev)
          if (g->ret == ra) { psp_cpu.unwind = ra; return 0; }
      return 1;
-@@ -275,6 +277,9 @@ void psp_dispatch(uint32_t addr) {
+@@ -275,6 +396,9 @@ void psp_dispatch(uint32_t addr) {
      }
  
      g_misses++;
@@ -89,7 +404,33 @@ index 5f4b270..596c621 100644
      /* Aborting by default is deliberate. A silently-ignored indirect call
       * produces a program that runs and is wrong, which is far more expensive
       * to debug than one that stops and names the address. A host that wants to
-@@ -303,7 +308,13 @@ void psp_dispatch_reset(void) {
+@@ -282,13 +406,22 @@ void psp_dispatch(uint32_t addr) {
+     (g_miss ? g_miss : default_miss)(addr);
+ }
+ 
+-uint32_t psp_dispatch_count(void)  { return g_count; }
++uint32_t psp_dispatch_count(void) {
++    if (!g_sorted) finalize_table();
++    return g_count;
++}
++uint32_t psp_dispatch_bytes(void) {
++    return g_cap * (uint32_t)(sizeof *g_addr + sizeof *g_fn);
++}
+ uint64_t psp_dispatch_misses(void) { return g_misses; }
+ 
+ void psp_dispatch_reset(void) {
+-    free(g_table);
+-    g_table = NULL;
++    free(g_addr);
++    free(g_fn);
++    g_addr = NULL;
++    g_fn = NULL;
+     g_cap = g_count = 0;
++    g_sorted = 1;
+     g_misses = 0;
+     g_miss = NULL;
+ }
+@@ -303,7 +436,13 @@ void psp_dispatch_reset(void) {
  static uint32_t g_loop_addr;
  static uint64_t g_loop_hits;
  
@@ -104,7 +445,7 @@ index 5f4b270..596c621 100644
  uint32_t psp_trace_loop_addr(void) { return g_loop_addr; }
  uint64_t psp_trace_loop_hits(void) { return g_loop_hits; }
  
-@@ -322,6 +333,7 @@ int psp_log_indirect;
+@@ -322,6 +461,7 @@ int psp_log_indirect;
   * now be watched, and psp_trace_watch_ok() says up front whether an address is
   * observable at all. */
  static uint8_t *g_marked;
@@ -112,7 +453,7 @@ index 5f4b270..596c621 100644
  static uint32_t g_marked_lo, g_marked_n;
  
  /* Same slot rule as the entry watch, for the same reason: a chain of labels
-@@ -331,6 +343,11 @@ static struct { uint32_t addr; void (*fn)(uint32_t); } g_mark[PSP_TRACE_WATCH_SL
+@@ -331,6 +471,11 @@ static struct { uint32_t addr; void (*fn)(uint32_t); } g_mark[PSP_TRACE_WATCH_SL
  static unsigned g_mark_n;
  
  void psp_trace_mark(uint32_t addr) {
@@ -1305,20 +1646,111 @@ index ba2ae51..308a24f 100644
      psp_hle_register(0xD6DA4BA1, "ThreadManForUser", "sceKernelCreateSema",              hle_CreateSema);
      psp_hle_register(0x28B6489C, "ThreadManForUser", "sceKernelDeleteSema",              hle_DeleteSema);
 diff --git a/src/mem.c b/src/mem.c
-index 99da3ec..9fb4043 100644
+index 99da3ec..0ba6739 100644
 --- a/src/mem.c
 +++ b/src/mem.c
-@@ -9,6 +9,10 @@
+@@ -9,6 +9,15 @@
  
  psp_memory psp_mem;
  uint64_t   psp_mem_bad_access;
-+/* Mapped module image; it aliases PSP RAM when its guest range permits. */
++/* Mapped module image. When its guest range lies inside the RAM window it
++ * aliases that RAM instead of costing a second allocation (MC3's 24 MiB module
++ * span at 0x08000000 is exactly this case). */
 +static uint8_t *g_module;
 +static uint32_t g_module_base, g_module_size;
 +static int g_module_owned;
++/* Region sizes in effect. psp_mem_configure() may lower them before init. */
++static uint32_t g_ram_size = PSP_RAM_SIZE;
++static uint32_t g_vram_size = PSP_VRAM_SIZE;
  
  /* Watch writes to one address. "Which code writes this word" is a question
   * that came up repeatedly and could only be answered by guessing; the write
+@@ -76,9 +85,20 @@ static void bad_access(uint32_t addr, int write, int width) {
+     psp_mem_bad_access++;
+ }
+ 
++int psp_mem_configure(uint32_t ram_size, uint32_t vram_size) {
++    if (psp_mem.ram || psp_mem.vram) return -1;   /* already allocated */
++    if (!ram_size || !vram_size) return -1;
++    g_ram_size = ram_size;
++    g_vram_size = vram_size;
++    return 0;
++}
++
++uint32_t psp_mem_ram_size(void)  { return g_ram_size; }
++uint32_t psp_mem_vram_size(void) { return g_vram_size; }
++
+ int psp_mem_init(void) {
+-    psp_mem.ram     = (uint8_t *)calloc(1, PSP_RAM_SIZE);
+-    psp_mem.vram    = (uint8_t *)calloc(1, PSP_VRAM_SIZE);
++    psp_mem.ram     = (uint8_t *)calloc(1, g_ram_size);
++    psp_mem.vram    = (uint8_t *)calloc(1, g_vram_size);
+     psp_mem.scratch = (uint8_t *)calloc(1, PSP_SCRATCH_SIZE);
+     if (!psp_mem.ram || !psp_mem.vram || !psp_mem.scratch) {
+         psp_mem_free();
+@@ -93,18 +113,36 @@ void psp_mem_free(void) {
+     free(psp_mem.vram);
+     free(psp_mem.scratch);
+     psp_mem.ram = psp_mem.vram = psp_mem.scratch = NULL;
++    if (g_module_owned) free(g_module);
++    g_module = NULL;
++    g_module_base = g_module_size = 0;
++    g_module_owned = 0;
+ }
+ 
+-/* The loaded module image, for a PRX linked outside the RAM window. */
+-static uint8_t *g_module;
+-static uint32_t g_module_base, g_module_size;
+-
++/* The loaded module image. A PRX linked inside the RAM window needs no
++ * separate mapping at all: its guest addresses already resolve to psp_mem.ram,
++ * so the image is loaded there and this just records the range. Only a module
++ * linked outside RAM gets its own allocation. */
+ int psp_mem_map_module(uint32_t base, uint32_t size) {
+-    free(g_module);
+-    g_module = (uint8_t *)calloc(1, size ? size : 1);
+-    if (!g_module) { g_module_size = 0; return -1; }
++    if (g_module_owned) free(g_module);
++    g_module = NULL;
++    g_module_base = g_module_size = 0;
++    g_module_owned = 0;
++    if (!size) return 0;
++
++    if (psp_mem.ram && base >= PSP_RAM_BASE &&
++        (uint64_t)base + size <= (uint64_t)PSP_RAM_BASE + g_ram_size) {
++        g_module = psp_mem.ram + (base - PSP_RAM_BASE);
++        g_module_base = base;
++        g_module_size = size;
++        return 0;
++    }
++
++    g_module = (uint8_t *)calloc(1, size);
++    if (!g_module) return -1;
+     g_module_base = base;
+     g_module_size = size;
++    g_module_owned = 1;
+     return 0;
+ }
+ 
+@@ -120,14 +158,14 @@ void *psp_mem_ptr(uint32_t addr, uint32_t size) {
+         return g_module + off;
+     }
+ 
+-    if (a >= PSP_RAM_BASE && a < PSP_RAM_BASE + PSP_RAM_SIZE) {
++    if (a >= PSP_RAM_BASE && a < PSP_RAM_BASE + g_ram_size) {
+         uint32_t off = a - PSP_RAM_BASE;
+-        if (off + size > PSP_RAM_SIZE) return NULL;   /* straddles the end */
++        if (off + size > g_ram_size) return NULL;   /* straddles the end */
+         return psp_mem.ram + off;
+     }
+-    if (a >= PSP_VRAM_BASE && a < PSP_VRAM_BASE + PSP_VRAM_SIZE) {
++    if (a >= PSP_VRAM_BASE && a < PSP_VRAM_BASE + g_vram_size) {
+         uint32_t off = a - PSP_VRAM_BASE;
+-        if (off + size > PSP_VRAM_SIZE) return NULL;
++        if (off + size > g_vram_size) return NULL;
+         return psp_mem.vram + off;
+     }
+     if (a >= PSP_SCRATCH_BASE && a < PSP_SCRATCH_BASE + PSP_SCRATCH_SIZE) {
 diff --git a/src/module.c b/src/module.c
 index 7e4aff8..e068340 100644
 --- a/src/module.c
@@ -1336,6 +1768,155 @@ index 7e4aff8..e068340 100644
  
  uint32_t psp_module_start(const psp_module *m) {
      psp_cpu.r[PSP_REG_GP] = m->gp;
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index ab8fc88..1ef594d 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -10,6 +10,10 @@ add_executable(test_dispatch test_dispatch.c)
+ target_link_libraries(test_dispatch PRIVATE psprecomp)
+ add_test(NAME dispatch COMMAND test_dispatch)
+ 
++add_executable(test_dispatch_table test_dispatch_table.c)
++target_link_libraries(test_dispatch_table PRIVATE psprecomp)
++add_test(NAME dispatch_table COMMAND test_dispatch_table)
++
+ add_executable(test_runtime test_runtime.c)
+ target_link_libraries(test_runtime PRIVATE psprecomp)
+ add_test(NAME runtime COMMAND test_runtime)
+diff --git a/tests/test_dispatch_table.c b/tests/test_dispatch_table.c
+new file mode 100644
+index 0000000..96e37e6
+--- /dev/null
++++ b/tests/test_dispatch_table.c
+@@ -0,0 +1,128 @@
++/* Dispatch table behaviour: ordering, duplicate resolution and the compact
++ * two-array layout.
++ *
++ * The table is what every indirect call goes through, and its memory is a
++ * line item in the 3DS budget. These checks pin the semantics the hash table
++ * had before it was replaced (a function entry beats an interior label, the
++ * last function registration wins, the first label registration wins) and the
++ * property that matters for the budget: after the first lookup the table holds
++ * exactly one address and one function pointer per unique address.
++ *
++ * All addresses are synthetic. Nothing here touches a game.
++ */
++
++#include "psprecomp/dispatch.h"
++
++#include <stdio.h>
++
++static int failures;
++
++#define CHECK(cond, ...)                                       \
++    do {                                                       \
++        if (!(cond)) {                                         \
++            printf("FAIL %s:%d: ", __FILE__, __LINE__);        \
++            printf(__VA_ARGS__);                               \
++            printf("\n");                                      \
++            failures++;                                        \
++        }                                                      \
++    } while (0)
++
++#define CHECK_EQ(got, want, label)                             \
++    CHECK((got) == (want), "%s: got 0x%08X, want 0x%08X",       \
++          (label), (unsigned)(got), (unsigned)(want))
++
++static void fn_a(void) {}
++static void fn_b(void) {}
++static void fn_c(void) {}
++static void fn_generic(void) {}
++
++static void test_out_of_order_registration(void) {
++    psp_dispatch_reset();
++    psp_register(0x08804000u, fn_a);
++    psp_register(0x08801000u, fn_b);
++    psp_register(0x08803000u, fn_c);
++
++    CHECK(psp_lookup(0x08801000u) == fn_b, "middle entry found");
++    CHECK(psp_lookup(0x08803000u) == fn_c, "highest entry found");
++    CHECK(psp_lookup(0x08804000u) == fn_a, "first registered entry found");
++    CHECK(psp_lookup(0x08802000u) == NULL, "gap is a miss");
++    CHECK_EQ(psp_dispatch_count(), 3, "count after sort");
++}
++
++static void test_duplicate_resolution(void) {
++    psp_dispatch_reset();
++
++    /* A function at an address overrides an interior label there, in either
++     * registration order; a later label does not take it back. */
++    psp_register_label(0x08810000u, fn_c);
++    psp_register(0x08810000u, fn_a);
++    psp_register_label(0x08810000u, fn_b);
++    CHECK(psp_lookup(0x08810000u) == fn_a,
++          "function entry wins over an interior label");
++    CHECK_EQ(psp_dispatch_count(), 1, "duplicate address counted once");
++
++    psp_register(0x08811000u, fn_b);
++    psp_register_label(0x08811000u, fn_c);
++    CHECK(psp_lookup(0x08811000u) == fn_b,
++          "label does not replace an existing function");
++
++    psp_register_label(0x08812000u, fn_a);
++    psp_register_label(0x08812000u, fn_b);
++    CHECK(psp_lookup(0x08812000u) == fn_a,
++          "first label registration wins");
++
++    psp_register(0x08813000u, fn_a);
++    psp_register(0x08813000u, fn_b);
++    CHECK(psp_lookup(0x08813000u) == fn_b,
++          "last function registration wins");
++}
++
++/* Registrations that arrive after the table has been sorted resolve against
++ * the live table instead of forcing a re-sort on every lookup. */
++static void test_register_after_lookup(void) {
++    psp_dispatch_reset();
++    psp_register(0x08820000u, fn_a);
++    CHECK(psp_lookup(0x08820000u) == fn_a, "entry before late registrations");
++
++    psp_register_label(0x08820000u, fn_b);
++    CHECK(psp_lookup(0x08820000u) == fn_a, "late label ignored");
++    psp_register(0x08820000u, fn_c);
++    CHECK(psp_lookup(0x08820000u) == fn_c, "late function replaces");
++
++    psp_register(0x08821000u, fn_b);
++    CHECK(psp_lookup(0x08821000u) == fn_b, "new address after finalisation");
++    CHECK_EQ(psp_dispatch_count(), 2, "count after late registrations");
++}
++
++static void test_compact_layout(void) {
++    enum { N = 10000 };
++    psp_dispatch_reset();
++    for (uint32_t i = 0; i < N; i++)
++        psp_register(0x08800000u + i * 4u, fn_generic);
++
++    CHECK_EQ(psp_dispatch_count(), N, "unique registrations");
++    CHECK(psp_lookup(0x08800000u) == fn_generic, "lowest address after sort");
++    CHECK(psp_lookup(0x08800000u + (N - 1u) * 4u) == fn_generic,
++          "highest address after sort");
++    CHECK_EQ(psp_dispatch_bytes(),
++             (uint32_t)N * (uint32_t)(sizeof(uint32_t) + sizeof(psp_fn_t)),
++             "table holds one address and one function pointer per entry");
++
++    psp_dispatch_reset();
++    CHECK_EQ(psp_dispatch_bytes(), 0, "reset releases the table");
++    CHECK_EQ(psp_dispatch_count(), 0, "reset clears the count");
++}
++
++int main(void) {
++    test_out_of_order_registration();
++    test_duplicate_resolution();
++    test_register_after_lookup();
++    test_compact_layout();
++
++    if (failures) {
++        printf("dispatch_table: %d failure(s)\n", failures);
++        return 1;
++    }
++    printf("dispatch_table: all checks passed\n");
++    return 0;
++}
 diff --git a/tests/test_hle.c b/tests/test_hle.c
 index b41d6ef..3357bad 100644
 --- a/tests/test_hle.c

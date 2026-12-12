@@ -51,12 +51,30 @@ static void report_and_exit(void) {
             (unsigned long long)psp_io_bytes_read());
     psp_threadman_dump(stderr);
     psp_hle_dump_counts(stderr, 40);
+    fprintf(stderr, "dispatch table: %u entries, %u bytes\n",
+            psp_dispatch_count(), psp_dispatch_bytes());
     if (capture_path && psp_display_capture(capture_path) == 0)
         fprintf(stderr, "captured framebuffer: %s\n", capture_path);
     else
         fprintf(stderr, "no display framebuffer available\n");
     fflush(NULL);
     exit(124);
+}
+
+/* PSPRECOMP_RAM_MIB / PSPRECOMP_VRAM_MIB lower the emulated region sizes for
+ * a measured memory experiment. Zero or malformed values are refused: a
+ * silent default would make the run's memory number meaningless. */
+static int size_from_env(const char *name, uint32_t *size) {
+    const char *text = getenv(name);
+    if (!text || !*text) return 0;
+    char *end = NULL;
+    unsigned long mib = strtoul(text, &end, 0);
+    if (end == text || *end || !mib || mib > 256) {
+        fprintf(stderr, "invalid %s: %s\n", name, text);
+        return -1;
+    }
+    *size = (uint32_t)mib * 1024u * 1024u;
+    return 1;
 }
 
 static int load_relocated_image(const char *path, psp_module *module) {
@@ -114,6 +132,17 @@ int main(int argc, char **argv) {
         }
         dispatch_budget = (uint64_t)parsed;
     }
+    uint32_t ram_size = psp_mem_ram_size();
+    uint32_t vram_size = psp_mem_vram_size();
+    if (size_from_env("PSPRECOMP_RAM_MIB", &ram_size) < 0 ||
+        size_from_env("PSPRECOMP_VRAM_MIB", &vram_size) < 0)
+        return 5;
+    if (psp_mem_configure(ram_size, vram_size) != 0) {
+        fprintf(stderr, "cannot configure PSP memory regions\n");
+        return 3;
+    }
+    fprintf(stderr, "PSP regions: RAM %u MiB, VRAM %u MiB\n",
+            ram_size >> 20, vram_size >> 20);
     if (psp_mem_init() != 0) return 3;
     psp_cpu_reset();
     psp_hle_init();
@@ -152,6 +181,8 @@ int main(int argc, char **argv) {
             (unsigned long long)psp_io_bytes_read());
     psp_threadman_dump(stderr);
     psp_hle_dump_counts(stderr, 40);
+    fprintf(stderr, "dispatch table: %u entries, %u bytes\n",
+            psp_dispatch_count(), psp_dispatch_bytes());
     int capture_result = psp_display_capture(capture_path);
     if (getenv("PSPRECOMP_TRACE_DISPLAY"))
         fprintf(stderr, "display: final addr=0x%08X vblanks=%llu capture_result=%d\n",

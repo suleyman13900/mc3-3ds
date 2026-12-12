@@ -1,0 +1,248 @@
+diff --git a/include/psprecomp/cpu.h b/include/psprecomp/cpu.h
+index 0ba25f8..5d3a7b7 100644
+--- a/include/psprecomp/cpu.h
++++ b/include/psprecomp/cpu.h
+@@ -67,7 +67,25 @@ typedef struct {
+     uint32_t   unwind;
+ } psp_cpu_state;
+ 
++#if PSPRECOMP_REAL_THREADS
++#if defined(_MSC_VER)
++#define PSPRECOMP_THREAD_LOCAL __declspec(thread)
++#elif defined(__cplusplus)
++#define PSPRECOMP_THREAD_LOCAL thread_local
++#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
++#define PSPRECOMP_THREAD_LOCAL _Thread_local
++#elif defined(__GNUC__)
++#define PSPRECOMP_THREAD_LOCAL __thread
++#else
++#error "psprecomp requires thread-local storage support"
++#endif
++extern PSPRECOMP_THREAD_LOCAL psp_cpu_state psp_cpu;
++#else
++/* 3DS/single-guest-thread config: plain global avoids soft-TLS overhead.
++ * Only one guest thread executes at a time; scheduler saves/restores state. */
++#define PSPRECOMP_THREAD_LOCAL
+ extern psp_cpu_state psp_cpu;
++#endif
+ 
+ /* Write a GPR, honouring the hardwired-zero rule for $zero. Generated code
+  * calls this rather than assigning r[] directly, so a stray write to $zero
+diff --git a/src/cpu.c b/src/cpu.c
+index 8cfeb68..6618d92 100644
+--- a/src/cpu.c
++++ b/src/cpu.c
+@@ -4,7 +4,11 @@
+ 
+ #include <string.h>
+ 
++#if PSPRECOMP_REAL_THREADS
++PSPRECOMP_THREAD_LOCAL psp_cpu_state psp_cpu;
++#else
+ psp_cpu_state psp_cpu;
++#endif
+ 
+ const char *const psp_reg_names[PSP_NUM_GPR] = {
+     "zero","at","v0","v1","a0","a1","a2","a3",
+diff --git a/src/hle/host_thread.h b/src/hle/host_thread.h
+index 419b8d2..3f2863b 100644
+--- a/src/hle/host_thread.h
++++ b/src/hle/host_thread.h
+@@ -20,7 +20,13 @@ static void host_thread_error(void) {
+ #include <process.h>
+ #include <mmsystem.h>
+ 
++#if defined(_MSC_VER)
+ #define HOST_TLS __declspec(thread)
++#elif defined(__GNUC__)
++#define HOST_TLS __thread
++#else
++#define HOST_TLS _Thread_local
++#endif
+ typedef HANDLE host_thread;
+ typedef SRWLOCK host_mutex;
+ typedef CONDITION_VARIABLE host_cond;
+diff --git a/src/hle/threadman.c b/src/hle/threadman.c
+index ba2ae51..0c74a2f 100644
+--- a/src/hle/threadman.c
++++ b/src/hle/threadman.c
+@@ -127,6 +127,8 @@ typedef struct {
+      * park_us(). Cleared by the thread itself on its first acquisition, so it
+      * cannot outlive the thing it describes. */
+     int      cpu_pending;
++    int      cpu_ready;
++    uint64_t ready_seq;
+ 
+     /* Where this thread's registers live while it does not hold the CPU. */
+     psp_cpu_state ctx;
+@@ -226,7 +228,7 @@ static int          g_cb_delivering;        /* re-entrance guard, see deliver_ca
+ static psp_vpl       g_vpl[MAX_VPLS];
+ static psp_vpl_block g_vplblk[MAX_VPL_BLOCKS];
+ static uint32_t     g_next_uid;
+-static psp_thread  *g_current;      /* whose registers are in psp_cpu, or NULL */
++static HOST_TLS psp_thread *g_current; /* current guest thread on this host thread */
+ /* The host thread's own record. It has to be separate from g_current: the
+  * thread that is ending clears g_current, and the next thread to run is then
+  * left with no idea which record is its own -- which silently turns every park
+@@ -252,8 +254,8 @@ static int             g_baton_owned;
+  * parker reads it to decide whether it may take the CPU back (see the handover
+  * below); a thread that is waiting there has nowhere else to be, so it takes
+  * the baton as soon as it is free -- the wait cannot be a deadlock. */
+-static int             g_baton_waiters;
+ static uint64_t        g_baton_takes;      /* every acquisition, by anyone */
++static uint64_t        g_ready_sequence;
+ #endif
+ static uint64_t        g_handovers;        /* parks that handed the CPU over */
+ static uint64_t        g_handovers_expired;
+@@ -299,23 +301,48 @@ static uint64_t g_trace_n;
+ } while (0)
+ 
+ #if PSPRECOMP_REAL_THREADS
++static int thread_precedes(const psp_thread *a, const psp_thread *b) {
++    if (a->priority != b->priority) return a->priority < b->priority;
++    return a->ready_seq < b->ready_seq;
++}
++
++static int cpu_turn_locked(const psp_thread *candidate) {
++    for (int i = 0; i < MAX_THREADS; i++) {
++        psp_thread *t = &g_thread[i];
++        if (!t->used || (!t->cpu_pending && !t->cpu_ready) || t == candidate)
++            continue;
++        if (!candidate || thread_precedes(t, candidate)) return 0;
++    }
++    return 1;
++}
++
+ static void baton_acquire(void) {
+-    if (g_tls_depth > 0) { g_tls_depth++; return; }   /* already ours */
++    if (g_tls_depth > 0) { g_tls_depth++; return; }
++    psp_thread *candidate = g_tls_me;
+     host_mutex_lock(&g_baton_m);
+-    g_baton_waiters++;
+-    while (g_baton_owned) host_cond_wait(&g_baton_cv, &g_baton_m);
+-    g_baton_waiters--;
++    if (candidate && !candidate->cpu_pending && !candidate->cpu_ready) {
++        candidate->cpu_ready = 1;
++        candidate->ready_seq = ++g_ready_sequence;
++    }
++    while (g_baton_owned || !cpu_turn_locked(candidate))
++        host_cond_wait(&g_baton_cv, &g_baton_m);
+     g_baton_owned = 1;
+     g_baton_takes++;
++    if (candidate) {
++        candidate->cpu_pending = 0;
++        candidate->cpu_ready = 0;
++    }
+     g_tls_depth = 1;
+     g_switches++;
+-    /* Whoever is holding a park open for a handover has just got what it was
+-     * waiting for. */
+     host_cond_broadcast(&g_baton_cv);
+     TRACE_SCHED("acquired\n");
+     host_mutex_unlock(&g_baton_m);
+ }
+ 
++static void baton_release(void);
++void psp_threadman_hle_enter(void) { baton_acquire(); }
++void psp_threadman_hle_leave(void) { baton_release(); }
++
+ static void baton_release(void) {
+     if (g_tls_depth == 0) return;
+     if (--g_tls_depth) return;
+@@ -326,49 +353,6 @@ static void baton_release(void) {
+     host_mutex_unlock(&g_baton_m);
+ }
+ 
+-/* Is anyone waiting for the CPU? Two shapes, and both are certain to take it:
+- * a thread that has been started and has never run, and a host thread already
+- * sitting in baton_acquire. Neither is waiting for anything else, so a parker
+- * that lets them go first cannot be left waiting for an event that never
+- * comes. */
+-static int cpu_wanted_locked(void) {
+-    /* Guest records may change while another guest owns the CPU. Do not
+-     * inspect them until the baton is free (all mutations then happen-before
+-     * this lock acquisition). */
+-    if (g_baton_owned || g_baton_waiters > 0) return 1;
+-    for (int i = 0; i < MAX_THREADS; i++)
+-        if (g_thread[i].used && g_thread[i].cpu_pending) return 1;
+-    return 0;
+-}
+-
+-/* The handover: what "a park gives the CPU away" has to mean.
+- *
+- * Releasing the baton and taking it straight back makes the handover a race
+- * with the host's own scheduler -- and the host's scheduler is free to run the
+- * parking thread first. Measured, and it is why this exists: a thread started
+- * just before a delay had not been scheduled yet when the delay ended (the park
+- * waits REAL_TICK_US of *host* time for a wakeup that a delay never gets), so
+- * the delay returned before the thread it was supposed to let through had run.
+- * A guest never sees that: on one core a started thread of equal priority runs.
+- * The starter's own test flaked about one run in ten on it.
+- *
+- * So the CPU is not taken back while someone wants it. Bounded anyway, and it
+- * says so when the bound is reached: the alternative to a capped wait is a run
+- * with nothing in it, and a wait that gives up has to be distinguishable from a
+- * wait that was never needed. In practice this resolves in microseconds --
+- * the thread it waits for is already blocked on the baton. */
+-#define HANDOVER_CAP_US 20000    /* 20 ms of host time */
+-static int handover_wait_locked(void) {
+-    uint64_t dl = host_deadline_us() + HANDOVER_CAP_US;
+-
+-    while (cpu_wanted_locked()) {
+-        if (host_cond_until(&g_baton_cv, &g_baton_m, dl)) {
+-            return 1;
+-        }
+-    }
+-    return 0;
+-}
+-
+ /* Give the CPU away and wait to be woken, or for `timeout_us` of *virtual*
+  * time. A zero timeout waits for a wakeup only; every caller inside the guest
+  * passes a tick, so no wait can be unbounded in practice.
+@@ -444,6 +428,8 @@ static int park_us(uint64_t timeout_us) {
+ }
+ 
+ #else
++void psp_threadman_hle_enter(void) {}
++void psp_threadman_hle_leave(void) {}
+ /* Inline mode has no host threads and never waits in real time. */
+ static int park_us(uint64_t timeout_us) {
+     g_vtime_us += timeout_us;
+@@ -558,7 +544,6 @@ void psp_threadman_reset(void) {
+     host_mutex_lock(&g_baton_m);
+     g_baton_owned = 1;
+     host_mutex_unlock(&g_baton_m);
+-    g_baton_waiters = 0;
+     g_baton_takes = 0;
+ #endif
+     g_tls_depth = 1;
+diff --git a/src/mem.c b/src/mem.c
+index 99da3ec..9fb4043 100644
+--- a/src/mem.c
++++ b/src/mem.c
+@@ -9,6 +9,10 @@
+ 
+ psp_memory psp_mem;
+ uint64_t   psp_mem_bad_access;
++/* Mapped module image; it aliases PSP RAM when its guest range permits. */
++static uint8_t *g_module;
++static uint32_t g_module_base, g_module_size;
++static int g_module_owned;
+ 
+ /* Watch writes to one address. "Which code writes this word" is a question
+  * that came up repeatedly and could only be answered by guessing; the write
+diff --git a/tests/test_module.c b/tests/test_module.c
+index 4bf2986..6c8c27c 100644
+--- a/tests/test_module.c
++++ b/tests/test_module.c
+@@ -85,6 +85,10 @@ int main(void) {
+     CHECK(strcmp(order, "abs") == 0, "constructors in order, then module_start: \"%s\"", order);
+     CHECK(start_gp == GP, "module_start runs with the module's gp: 0x%08X", start_gp);
+     CHECK(start_k0 && psp_read32(start_k0 + 4), "k0 points at a thread block with a reent pointer");
++    CHECK(psp_mem_map_module(PSP_RAM_BASE, 4096) == 0, "module within PSP RAM maps without a second allocation");
++    CHECK(psp_mem_ptr(PSP_RAM_BASE, 4) == psp_mem.ram, "module view aliases the PSP RAM backing");
++    psp_write32(PSP_RAM_BASE, 0x4D433344u);
++    CHECK(psp_mem.ram[0] == 0x44 && psp_mem.ram[1] == 0x33, "module writes update the shared guest RAM");
+ 
+     remove(path);
+     psp_mem_free();

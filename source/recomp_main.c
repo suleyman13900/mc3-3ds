@@ -215,6 +215,8 @@ static void report_final_state(void)
             (unsigned long long)psp_dispatch_calls(),
             (unsigned long long)psp_dispatch_misses(),
             (unsigned long long)psp_io_bytes_read());
+    fprintf(stderr, "[mc3] dispatch table entries=%u bytes=%u\n",
+            psp_dispatch_count(), psp_dispatch_bytes());
     psp_ge_dump_stats(stderr);
     psp_threadman_dump(stderr);
     psp_hle_dump_counts(stderr, 32);

@@ -10,14 +10,16 @@ CC="$DEVKITARM/bin/arm-none-eabi-gcc"
 AR="$DEVKITARM/bin/arm-none-eabi-ar"
 SIZE="$DEVKITARM/bin/arm-none-eabi-size"
 NM="$DEVKITARM/bin/arm-none-eabi-nm"
-TOOLKIT="recomp-local/toolkit/psprecomp"
+TOOLKIT="recomp-local/toolkit/psprecomp-patched"
 GENERATED="recomp-local/generated/mc3-relocated"
 OUT="recomp-local/build/arm32/mc3-relocated-full"
 JOBS="${JOBS:-3}"
 OPT="${MC3_ARM_OPT:--Os}"
 
-"$PYTHON_BIN" tools/patch_mc3_psprecomp.py "$TOOLKIT"
-"$PYTHON_BIN" tools/patch_umd_sector_io.py "$TOOLKIT"
+# Runtime changes live in recomp/patches/psprecomp-mc3.patch; apply it to the
+# pinned upstream checkout the same way the PC build does.
+"$PYTHON_BIN" tools/apply_psprecomp_patch.py --dest "$TOOLKIT"
+"$PYTHON_BIN" tools/apply_psprecomp_patch.py --dest "$TOOLKIT" --check-only
 if [[ ! -f "$GENERATED/mc3_register.c" ]]; then
     echo "Missing translated output; run tools/emit_mc3_recomp.sh first." >&2
     exit 2
@@ -77,13 +79,18 @@ RUNTIME_SOURCES=(
     "$TOOLKIT/src/hle/ge.c" "$TOOLKIT/src/hle/sascore.c"
     "$TOOLKIT/src/hle/iofilemgr.c" "$TOOLKIT/src/hle/misc.c"
 )
+RUNTIME_OBJECTS=()
 for source in "${RUNTIME_SOURCES[@]}"; do
     object="$OUT/runtime/$(basename "${source%.c}").o"
+    RUNTIME_OBJECTS+=("$object")
     compile_one "$source" "$object"
 done
+# Archive exactly the compiled units; a glob would also pick up stale objects
+# left by earlier experiments and duplicate symbols at link time.
 if [[ ! -f "$OUT/libpsprecomp.a" ]] ||
-   find "$OUT/runtime" -type f -name '*.o' -newer "$OUT/libpsprecomp.a" -print -quit | grep -q .; then
-    "$AR" rcs "$OUT/libpsprecomp.a" "$OUT"/runtime/*.o
+   find "${RUNTIME_OBJECTS[@]}" -newer "$OUT/libpsprecomp.a" -print -quit | grep -q .; then
+    rm -f "$OUT/libpsprecomp.a"
+    "$AR" rcs "$OUT/libpsprecomp.a" "${RUNTIME_OBJECTS[@]}"
 fi
 
 pids=()
