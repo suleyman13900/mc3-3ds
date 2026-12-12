@@ -1,6 +1,6 @@
 # Test results
 
-Updated 2026-12-10.
+Updated 2026-12-12.
 
 | Test | Result | Scope |
 |---|---|---|
@@ -27,3 +27,17 @@ Updated 2026-12-10.
 | Old 3DS hardware test | NOT RUN | No hardware run/performance evidence |
 | Taxi PA8 texture decoder | PASS WITH LIMITATIONS | Decoded the original 64�64 `va_taxi_s.tex` (type 14, one mip, 256-entry palette) to a coherent livery PNG; this is offline asset validation, not in-game texture rendering |
 | PA8 decoder scope check | PASS | Also decoded the original 128�64 undercarriage and wheel textures; confirmed a type-16 proxy is rejected rather than misread as PA8 |
+
+## 2026-12-12 runtime patch and title reproduction
+
+| Test | Result | Scope |
+|---|---|---|
+| `recomp/patches/psprecomp-mc3.patch` against `sp00nznet/psprecomp@14749c1` | PASS | Fresh clone; `git apply --check` and `git apply` both exit 0; 19 files, 884 insertions, 108 deletions |
+| Hand-edited toolkit vs pinned commit | PASS WITH LIMITATION | Only 6 files differ, but that snapshot no longer compiles (`cpu_wanted_locked`, `handover_wait_locked`, `HANDOVER_CAP_US` are undefined); it is an incomplete intermediate state and is not the kept patch |
+| PC host built from the patched fresh clone | PASS | Same generated game objects, `PSPRECOMP_DISPATCH_BUDGET` default 10,000,000, same 300-frame pump |
+| Captured title frame from that build | PASS | `GE: 27 lists, 103,027 commands, 12 finishes`; 7,865,808 pixels written; 8,486,912 I/O bytes read; PPM 480x272 with 90,329 non-zero bytes (max 61) |
+| `tools/check_title_frame.py` on the capture | PASS | `PASS: frame has visible pixels` |
+| `python -m unittest tests.test_apply_psprecomp_patch` | PASS | 7 tests: patch file set, clone/reuse/apply, idempotency, wrong commit, unexpected file, non-checkout destination |
+| `recomp/pc/build.sh` end to end | PASS | Clones and patches `recomp-local/toolkit/psprecomp-patched`, builds the host, then runs the check-only verification |
+| Non-ASCII UMD image path | FAILS SILENTLY | `PSPRECOMP_UMD_IMAGE` under a non-ASCII user name fails the UTF-8 to `_wfopen` conversion, so the raw device never opens and `I/O bytes read` stays 0; use an ASCII relative path or a hard link |
+| Menu interaction, gameplay, sector 565207, emulator, Old 3DS | NOT RUN | Title rendering on the PC translated path is the only claim |

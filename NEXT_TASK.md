@@ -1,5 +1,28 @@
 # Next task
 
+## Current checkpoint (2026-12-12)
+
+- Runtime changes are now a git patch, not anchor scripts. `recomp/patches/psprecomp-mc3.patch`
+  is a 19-file diff against `sp00nznet/psprecomp@14749c1`; `tools/apply_psprecomp_patch.py`
+  clones that commit into `recomp-local/toolkit/psprecomp-patched`, applies the patch,
+  and fails closed on a wrong commit, a failed hunk, an unexpected file, or a missing
+  symbol. `recomp/pc/build.sh` uses it and then runs `--check-only`.
+- The patched fresh-clone PC host reproduces the recorded title frame: 27 GE lists,
+  103,027 commands, 7,865,808 pixels, 8,486,912 I/O bytes, and a 480x272 PPM with
+  90,329 non-zero bytes. `tools/check_title_frame.py` passes on it.
+- Title captures only work when the UMD image path is ASCII and relative (hard link or
+  junction); a path under a non-ASCII user name fails silently and shows `I/O bytes read: 0`.
+  A zero read count means the environment is wrong, not the runtime.
+- Not verified: menu interaction, gameplay, sector 565207, emulator, Old 3DS.
+
+### Next
+
+1. Rebuild the dispatch table as a sorted table and re-measure the 24 MiB guest layout;
+   keep 32 MiB as the fallback until a run proves 24 MiB.
+2. Then trace the untranslated VFPU operations (`0x08047AA4`, `floor.w.s`, `ceil.w.s`)
+   against documented PSPSDK semantics before changing anything.
+3. Keep assets local; no playability, parity, or Old 3DS performance claims.
+
 ## mc3port study and current priority (2026-12-10)
 
 - The separate `SickSartori/mc3port` clone and its `xport` submodule were

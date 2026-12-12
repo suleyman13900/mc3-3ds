@@ -3,14 +3,21 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-TOOLKIT="recomp-local/toolkit/psprecomp"
+TOOLKIT="recomp-local/toolkit/psprecomp-patched"
 GENERATED="recomp-local/generated/mc3-relocated"
 OUT="recomp-local/build/pc/mc3-relocated-host"
 mkdir -p "$OUT/runtime" "$OUT/game" "recomp-local/tmp"
 
 PYTHON_BIN="${PYTHON:-python}"
-"$PYTHON_BIN" tools/patch_mc3_psprecomp.py "$TOOLKIT"
-"$PYTHON_BIN" tools/patch_umd_sector_io.py "$TOOLKIT"
+
+# The runtime changes live in recomp/patches/psprecomp-mc3.patch. The only
+# supported way to prepare them is to apply that patch to the pinned upstream
+# checkout; anchor-based text patching is gone.
+if ! command -v gcc >/dev/null 2>&1 && [[ -x /c/msys64/ucrt64/bin/gcc.exe ]]; then
+    export PATH="/c/msys64/ucrt64/bin:$PATH"
+fi
+"$PYTHON_BIN" tools/apply_psprecomp_patch.py --dest "$TOOLKIT"
+"$PYTHON_BIN" tools/apply_psprecomp_patch.py --dest "$TOOLKIT" --check-only
 
 if [[ ! -f "$GENERATED/mc3_register.c" ]]; then
     echo "Missing relocated output; run tools/emit_mc3_recomp.sh first." >&2
@@ -66,13 +73,26 @@ RUNTIME_SOURCES=(
     "$TOOLKIT/src/hle/iofilemgr.c" "$TOOLKIT/src/hle/misc.c"
 )
 
+RUNTIME_OBJECTS=()
 for source in "${RUNTIME_SOURCES[@]}"; do
     object="$OUT/runtime/$(basename "${source%.c}").obj"
+    RUNTIME_OBJECTS+=("$object")
     compile_if_needed "$source" "$object" -O2
 done
+# Archive exactly the units above. A glob would pick up stale objects left in
+# the output directory by earlier experiments and duplicate symbols, so compare
+# the archive's member list as well as timestamps.
+archive_members() {
+    ar t "$OUT/libpsprecomp.a" 2>/dev/null | sort || true
+}
+wanted_members() {
+    printf '%s\n' "${RUNTIME_OBJECTS[@]}" | xargs -n1 basename | sort
+}
 if [[ ! -f "$OUT/libpsprecomp.a" ]] ||
-   find "$OUT/runtime" -type f -name '*.obj' -newer "$OUT/libpsprecomp.a" -print -quit | grep -q .; then
-    ar rcs "$OUT/libpsprecomp.a" "$OUT"/runtime/*.obj
+   [[ -n "$(find "${RUNTIME_OBJECTS[@]}" -newer "$OUT/libpsprecomp.a" -print -quit)" ]] ||
+   [[ "$(archive_members)" != "$(wanted_members)" ]]; then
+    rm -f "$OUT/libpsprecomp.a"
+    ar rcs "$OUT/libpsprecomp.a" "${RUNTIME_OBJECTS[@]}"
 fi
 
 compile_game_unit() {

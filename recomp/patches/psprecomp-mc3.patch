@@ -1,0 +1,1706 @@
+diff --git a/include/psprecomp/cpu.h b/include/psprecomp/cpu.h
+index 0ba25f8..5d3a7b7 100644
+--- a/include/psprecomp/cpu.h
++++ b/include/psprecomp/cpu.h
+@@ -67,7 +67,25 @@ typedef struct {
+     uint32_t   unwind;
+ } psp_cpu_state;
+ 
++#if PSPRECOMP_REAL_THREADS
++#if defined(_MSC_VER)
++#define PSPRECOMP_THREAD_LOCAL __declspec(thread)
++#elif defined(__cplusplus)
++#define PSPRECOMP_THREAD_LOCAL thread_local
++#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
++#define PSPRECOMP_THREAD_LOCAL _Thread_local
++#elif defined(__GNUC__)
++#define PSPRECOMP_THREAD_LOCAL __thread
++#else
++#error "psprecomp requires thread-local storage support"
++#endif
++extern PSPRECOMP_THREAD_LOCAL psp_cpu_state psp_cpu;
++#else
++/* 3DS/single-guest-thread config: plain global avoids soft-TLS overhead.
++ * Only one guest thread executes at a time; scheduler saves/restores state. */
++#define PSPRECOMP_THREAD_LOCAL
+ extern psp_cpu_state psp_cpu;
++#endif
+ 
+ /* Write a GPR, honouring the hardwired-zero rule for $zero. Generated code
+  * calls this rather than assigning r[] directly, so a stray write to $zero
+diff --git a/include/psprecomp/hle.h b/include/psprecomp/hle.h
+index 0ec9898..82de3ef 100644
+--- a/include/psprecomp/hle.h
++++ b/include/psprecomp/hle.h
+@@ -163,6 +163,8 @@ void psp_io_init(void);
+ void psp_io_register(void);
+ void psp_io_reset(void);
+ void psp_io_set_root(const char *root);
++void psp_io_set_umd_root(const char *root);
++void psp_io_set_umd_image(const char *image);
+ uint64_t psp_io_bytes_read(void);
+ 
+ void psp_misc_init(void);
+diff --git a/src/cpu.c b/src/cpu.c
+index 8cfeb68..6618d92 100644
+--- a/src/cpu.c
++++ b/src/cpu.c
+@@ -4,7 +4,11 @@
+ 
+ #include <string.h>
+ 
++#if PSPRECOMP_REAL_THREADS
++PSPRECOMP_THREAD_LOCAL psp_cpu_state psp_cpu;
++#else
+ psp_cpu_state psp_cpu;
++#endif
+ 
+ const char *const psp_reg_names[PSP_NUM_GPR] = {
+     "zero","at","v0","v1","a0","a1","a2","a3",
+diff --git a/src/dispatch.c b/src/dispatch.c
+index 5f4b270..596c621 100644
+--- a/src/dispatch.c
++++ b/src/dispatch.c
+@@ -238,6 +238,8 @@ CALL_FRAME_NOINLINE void psp_call_guest_fn(psp_fn_t fn, uint32_t return_site) {
+ }
+ 
+ CALL_FRAME_NOINLINE void psp_call_guest_addr(uint32_t addr, uint32_t return_site) {
++    if (addr == 0) fprintf(stderr, "guest call target=0 callsite=0x%08X gp=0x%08X sp=0x%08X\n",
++                         return_site, psp_cpu.r[PSP_REG_GP], psp_cpu.r[PSP_REG_SP]);
+     psp_frame f = { return_site, psp_cpu.frame };
+     psp_cpu.frame = &f;
+     psp_dispatch(addr);
+@@ -247,7 +249,7 @@ CALL_FRAME_NOINLINE void psp_call_guest_addr(uint32_t addr, uint32_t return_site
+ 
+ int psp_ra_is_jump(uint32_t ra) {
+     const psp_frame *f = psp_cpu.frame;
+-    if (!f || !f->ret || ra == f->ret) return 0;
++    if (ra == 0 || !f || !f->ret || ra == f->ret) return 0;
+     for (const psp_frame *g = f->prev; g && g->ret; g = g->prev)
+         if (g->ret == ra) { psp_cpu.unwind = ra; return 0; }
+     return 1;
+@@ -275,6 +277,9 @@ void psp_dispatch(uint32_t addr) {
+     }
+ 
+     g_misses++;
++    if (addr == 0) fprintf(stderr, "dispatch miss target=0 ra=0x%08X pc=0x%08X gp=0x%08X sp=0x%08X\n",
++                         psp_cpu.r[PSP_REG_RA], psp_cpu.pc,
++                         psp_cpu.r[PSP_REG_GP], psp_cpu.r[PSP_REG_SP]);
+     /* Aborting by default is deliberate. A silently-ignored indirect call
+      * produces a program that runs and is wrong, which is far more expensive
+      * to debug than one that stops and names the address. A host that wants to
+@@ -303,7 +308,13 @@ void psp_dispatch_reset(void) {
+ static uint32_t g_loop_addr;
+ static uint64_t g_loop_hits;
+ 
+-void psp_trace_loop(uint32_t addr) { g_loop_addr = addr; g_loop_hits++; }
++void psp_trace_loop(uint32_t addr) {
++    g_loop_addr = addr;
++    g_loop_hits++;
++    if (g_loop_hits % 100000u == 0 && getenv("PSPRECOMP_TRACE_LOOPS"))
++        fprintf(stderr, "guest loop last=0x%08X hits=%llu\n", addr,
++                (unsigned long long)g_loop_hits);
++}
+ uint32_t psp_trace_loop_addr(void) { return g_loop_addr; }
+ uint64_t psp_trace_loop_hits(void) { return g_loop_hits; }
+ 
+@@ -322,6 +333,7 @@ int psp_log_indirect;
+  * now be watched, and psp_trace_watch_ok() says up front whether an address is
+  * observable at all. */
+ static uint8_t *g_marked;
++static uint64_t g_mark_hits;
+ static uint32_t g_marked_lo, g_marked_n;
+ 
+ /* Same slot rule as the entry watch, for the same reason: a chain of labels
+@@ -331,6 +343,11 @@ static struct { uint32_t addr; void (*fn)(uint32_t); } g_mark[PSP_TRACE_WATCH_SL
+ static unsigned g_mark_n;
+ 
+ void psp_trace_mark(uint32_t addr) {
++    psp_cpu.pc = addr;
++    g_mark_hits++;
++    if (g_mark_hits % 100000u == 0 && getenv("PSPRECOMP_TRACE_LOOPS"))
++        fprintf(stderr, "guest mark pc=0x%08X hits=%llu\n", addr,
++                (unsigned long long)g_mark_hits);
+     if (g_marked && addr >= g_marked_lo && addr - g_marked_lo < g_marked_n * 4)
+         g_marked[(addr - g_marked_lo) >> 2] = 1;
+     unsigned n = g_mark_n;
+diff --git a/src/hle/display.c b/src/hle/display.c
+index 73f6653..16861bc 100644
+--- a/src/hle/display.c
++++ b/src/hle/display.c
+@@ -15,6 +15,8 @@
+ 
+ #include <stdio.h>
+ #include <string.h>
++#include <stdlib.h>
++#include "psprecomp/mem.h"
+ 
+ #define PSP_SCREEN_W 480
+ #define PSP_SCREEN_H 272
+@@ -93,9 +95,30 @@ static void hle_SetMode(void) {
+ 
+ static void hle_SetFrameBuf(void) {
+     /* (topaddr, bufferwidth, pixelformat, sync) */
+-    g_fb_addr   = psp_arg(0);
+-    g_fb_width  = psp_arg(1);
+-    g_fb_format = psp_arg(2);
++    uint32_t addr = psp_arg(0), width = psp_arg(1), format = psp_arg(2);
++    uint32_t sync = psp_arg(3);
++    uint32_t error = 0;
++    if (sync > 1) error = 0x80000107u;
++    else if ((addr && !psp_mem_ptr(addr, 1)) || (addr & 0xFu)) error = 0x80000103u;
++    else if ((width & 0x3Fu) || (!width && addr)) error = 0x80000104u;
++    else if (format > PSP_DISPLAY_PIXEL_FORMAT_8888) error = 0x80000108u;
++    if (!error && addr) {
++        uint64_t bytes = (uint64_t)width * PSP_SCREEN_H * (format == PSP_DISPLAY_PIXEL_FORMAT_8888 ? 4u : 2u);
++        if (bytes > UINT32_MAX || !psp_mem_ptr(addr, (uint32_t)bytes)) error = 0x80000103u;
++    }
++    if (error) {
++        if (getenv("PSPRECOMP_TRACE_DISPLAY"))
++            fprintf(stderr, "display: rejected SetFrameBuf addr=0x%08X width=%u format=%u sync=%u error=0x%08X pc=%08X ra=%08X\n",
++                    addr, width, format, sync, error, psp_cpu.pc, psp_cpu.r[PSP_REG_RA]);
++        psp_ret(error);
++        return;
++    }
++    g_fb_addr = addr;
++    g_fb_width = width;
++    g_fb_format = format;
++    if (getenv("PSPRECOMP_TRACE_DISPLAY"))
++        fprintf(stderr, "display: SetFrameBuf accepted addr=0x%08X width=%u format=%u sync=%u pc=%08X ra=%08X\n",
++                g_fb_addr, g_fb_width, g_fb_format, sync, psp_cpu.pc, psp_cpu.r[PSP_REG_RA]);
+     if (!g_fb_width) g_fb_width = 512;
+     psp_ret(SCE_KERNEL_ERROR_OK);
+ }
+diff --git a/src/hle/ge.c b/src/hle/ge.c
+index 69cf226..02ce8a7 100644
+--- a/src/hle/ge.c
++++ b/src/hle/ge.c
+@@ -592,8 +592,16 @@ static void run_list(ge_queue *q) {
+     uint32_t stack[GE_STACK];
+     int sp = 0;
+     uint64_t budget = 1u << 22;
++    uint32_t start = q->list;
++    uint32_t stall = q->stall;
+ 
+     g_ge.lists++;
++    if (getenv("PSPRECOMP_TRACE_GE_LIST")) {
++        fprintf(stderr, "GE list start=0x%08X stall=0x%08X\n", start, stall);
++        for (unsigned i = 0; i < 8; i++)
++            fprintf(stderr, "GE list word[%u] @0x%08X = 0x%08X\n",
++                    i, start + i * 4, psp_read32(start + i * 4));
++    }
+ 
+     while (budget--) {
+         if (q->stall && q->list == q->stall) break;   /* caught up to the CPU */
+@@ -802,6 +810,9 @@ static void run_list(ge_queue *q) {
+             break;
+         }
+     }
++    if (budget == UINT64_MAX && getenv("PSPRECOMP_TRACE_GE_LIST"))
++        fprintf(stderr, "GE list budget exhausted at 0x%08X (start 0x%08X)\n",
++                q->list, start);
+ }
+ 
+ /* ---- the calls ----------------------------------------------------------- */
+diff --git a/src/hle/hle.c b/src/hle/hle.c
+index 9cff0ef..7292ce0 100644
+--- a/src/hle/hle.c
++++ b/src/hle/hle.c
+@@ -3,6 +3,9 @@
+ #include "psprecomp/hle.h"
+ #include "psprecomp/dispatch.h"
+ 
++extern void psp_threadman_hle_enter(void);
++extern void psp_threadman_hle_leave(void);
++
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -129,6 +132,7 @@ static uint64_t g_unimpl_total;
+ static uint64_t g_unimpl_logged;
+ 
+ void psp_hle_call(uint32_t nid) {
++    psp_threadman_hle_enter();
+     if (nid == 0x237DBD4Fu)
+         fprintf(stderr, "psp_hle_call ENTERED for 0x237DBD4F (%d entries registered)\n", g_count);
+     for (int i = 0; i < g_count; i++) {
+@@ -136,6 +140,7 @@ void psp_hle_call(uint32_t nid) {
+             g_calls[i]++;
+             g_fn[i]();
+             if (psp_cpu.r[PSP_REG_V0] == 0) note_zero(nid, g_entry[i].name);
++            psp_threadman_hle_leave();
+             return;
+         }
+     }
+@@ -172,6 +177,7 @@ void psp_hle_call(uint32_t nid) {
+                 (unsigned long long)g_unimpl_total);
+     }
+     psp_ret(0);
++    psp_threadman_hle_leave();
+ }
+ 
+ /* Total unimplemented calls, including the ones past the ceiling above: the
+diff --git a/src/hle/host_thread.h b/src/hle/host_thread.h
+index 419b8d2..3f2863b 100644
+--- a/src/hle/host_thread.h
++++ b/src/hle/host_thread.h
+@@ -20,7 +20,13 @@ static void host_thread_error(void) {
+ #include <process.h>
+ #include <mmsystem.h>
+ 
++#if defined(_MSC_VER)
+ #define HOST_TLS __declspec(thread)
++#elif defined(__GNUC__)
++#define HOST_TLS __thread
++#else
++#define HOST_TLS _Thread_local
++#endif
+ typedef HANDLE host_thread;
+ typedef SRWLOCK host_mutex;
+ typedef CONDITION_VARIABLE host_cond;
+diff --git a/src/hle/iofilemgr.c b/src/hle/iofilemgr.c
+index 144c9b0..ba6aab9 100644
+--- a/src/hle/iofilemgr.c
++++ b/src/hle/iofilemgr.c
+@@ -15,11 +15,14 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <errno.h>
++#include <limits.h>
++#include <ctype.h>
+ #include <sys/stat.h>
+ #include <time.h>
+ 
+ #ifdef _WIN32
+ #  include <io.h>
++#  include <windows.h>
+ #else
+ #  include <dirent.h>
+ #endif
+@@ -35,7 +38,7 @@
+ #define PSP_O_CREAT  0x0200
+ #define PSP_O_TRUNC  0x0400
+ 
+-typedef struct { FILE *f; int used; } io_file;
++typedef struct { FILE *f; int used; int device_root; int block_device; } io_file;
+ 
+ typedef struct {
+     int used;
+@@ -52,42 +55,116 @@ typedef struct {
+ static io_file g_file[MAX_FILES];
+ static io_dir  g_dir[MAX_DIRS];
+ static char    g_root[512];
++static char    g_umd_root[512];
++static char    g_umd_image[1024];
+ static uint64_t g_bytes_read;
+ 
+ void psp_io_set_root(const char *root) {
+     snprintf(g_root, sizeof g_root, "%s", root ? root : ".");
+ }
+ 
++void psp_io_set_umd_root(const char *root) {
++    snprintf(g_umd_root, sizeof g_umd_root, "%s", root ? root : "");
++}
++
++void psp_io_set_umd_image(const char *image) {
++    snprintf(g_umd_image, sizeof g_umd_image, "%s", image ? image : "");
++}
++
+ void psp_io_reset(void) {
+     for (int i = 0; i < MAX_FILES; i++) {
+         if (g_file[i].used && g_file[i].f) fclose(g_file[i].f);
+         g_file[i].used = 0;
+         g_file[i].f = NULL;
++        g_file[i].device_root = 0;
+     }
+     memset(g_dir, 0, sizeof g_dir);
+     g_bytes_read = 0;
+     if (!g_root[0]) psp_io_set_root(".");
+ }
+ 
+-void psp_io_init(void) { g_root[0] = '\0'; psp_io_reset(); }
++void psp_io_init(void) {
++    g_root[0] = '\0';
++    g_umd_root[0] = '\0';
++    g_umd_image[0] = '\0';
++    psp_io_reset();
++}
+ 
+ uint64_t psp_io_bytes_read(void) { return g_bytes_read; }
+ 
+ /* Rewrite a PSP path into a host path. The device prefix becomes a
+  * subdirectory so a disc image and a memory-stick image can coexist under one
+  * root without colliding. */
++static int is_umd_path(const char *path) {
++    return !strncmp(path, "disc0:", 6) || !strncmp(path, "umd0:", 5);
++}
++
++static int is_umd_root_path(const char *path) {
++    if (!is_umd_path(path)) return 0;
++    path += path[0] == 'd' ? 6 : 5;
++    while (*path == '/' || *path == '\\') path++;
++    return *path == '\0';
++}
++
++static int host_is_directory(const char *path) {
++#ifdef _WIN32
++    wchar_t wide_path[2048];
++    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1,
++                             wide_path, (int)(sizeof wide_path / sizeof wide_path[0])))
++        return 0;
++    DWORD attributes = GetFileAttributesW(wide_path);
++    return attributes != INVALID_FILE_ATTRIBUTES &&
++           (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
++#else
++    struct stat st;
++    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
++#endif
++}
++
++#ifdef _WIN32
++static int host_stat_path(const char *path, struct _stat64 *st) {
++    wchar_t wide_path[2048];
++    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1,
++                             wide_path, (int)(sizeof wide_path / sizeof wide_path[0]))) {
++        errno = EINVAL;
++        return -1;
++    }
++    return _wstat64(wide_path, st);
++}
++#endif
++
++static FILE *open_host_file(const char *path, const char *mode) {
++#ifdef _WIN32
++    wchar_t wide_path[2048], wide_mode[16];
++    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1,
++                             wide_path, (int)(sizeof wide_path / sizeof wide_path[0])) ||
++        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, mode, -1,
++                             wide_mode, (int)(sizeof wide_mode / sizeof wide_mode[0]))) {
++        errno = EINVAL;
++        return NULL;
++    }
++    return _wfopen(wide_path, wide_mode);
++#else
++    return fopen(path, mode);
++#endif
++}
++
+ static void map_path(const char *guest, char *out, size_t cap) {
+     const char *p = guest;
+     const char *sub = "disc";
++    int direct_umd = 0;
+ 
+-    if      (!strncmp(p, "disc0:", 6)) { p += 6; sub = "disc"; }
+-    else if (!strncmp(p, "umd0:",  5)) { p += 5; sub = "disc"; }
++    if      (!strncmp(p, "disc0:", 6)) { p += 6; sub = "disc"; direct_umd = 1; }
++    else if (!strncmp(p, "umd0:",  5)) { p += 5; sub = "disc"; direct_umd = 1; }
+     else if (!strncmp(p, "ms0:",   4)) { p += 4; sub = "ms";   }
+     else if (!strncmp(p, "flash0:",7)) { p += 7; sub = "flash";}
+     else if (!strncmp(p, "host0:", 6)) { p += 6; sub = "host"; }
+ 
+     while (*p == '/' || *p == '\\') p++;
+-    snprintf(out, cap, "%s/%s/%s", g_root, sub, p);
++    if (direct_umd && g_umd_root[0])
++        snprintf(out, cap, "%s/%s", g_umd_root, p);
++    else
++        snprintf(out, cap, "%s/%s/%s", g_root, sub, p);
+ }
+ 
+ static void hle_Open(void) {
+@@ -111,19 +188,55 @@ static void hle_Open(void) {
+     }
+     map_path(guest, host, sizeof host);
+ 
++    int write_requested = (flags & PSP_O_WRONLY) != 0 ||
++                         (flags & PSP_O_RDWR) == PSP_O_RDWR ||
++                         (flags & (PSP_O_CREAT | PSP_O_TRUNC | PSP_O_APPEND)) != 0;
++    if (is_umd_path(guest) && write_requested) {
++        psp_ret(0x8001000Du);
++        return;
++    }
++    if (is_umd_root_path(guest)) {
++        FILE *device = NULL;
++        int raw_image = g_umd_image[0] != '\0';
++        if (g_umd_image[0]) {
++            device = open_host_file(g_umd_image, "rb");
++            if (!device) { psp_ret(0x80010002u); return; }
++        } else if (!host_is_directory(host)) {
++            psp_ret(0x80010002u);
++            return;
++        }
++        for (int i = 0; i < MAX_FILES; i++) {
++            if (g_file[i].used) continue;
++            g_file[i].f = device;
++            g_file[i].used = 1;
++            g_file[i].device_root = raw_image ? 0 : 1;
++            g_file[i].block_device = raw_image;
++            if (getenv("PSPRECOMP_TRACE_IO"))
++                fprintf(stderr, "io: open \"%s\" -> \"%s\": %s fd %d pc=%08X ra=%08X\n",
++                        guest, raw_image ? g_umd_image : host,
++                        raw_image ? "raw UMD image" : "root", i + 3,
++                        psp_cpu.pc, psp_cpu.r[PSP_REG_RA]);
++            psp_ret((uint32_t)(i + 3));
++            return;
++        }
++        if (device) fclose(device);
++        psp_ret(0x80010018u);
++        return;
++    }
+     const char *mode = "rb";
+     if (flags & PSP_O_TRUNC)                  mode = (flags & PSP_O_RDWR) == PSP_O_RDWR ? "w+b" : "wb";
+     else if (flags & PSP_O_APPEND)            mode = "ab";
+     else if ((flags & PSP_O_RDWR) == PSP_O_RDWR) mode = "r+b";
+     else if (flags & PSP_O_WRONLY)            mode = (flags & PSP_O_CREAT) ? "wb" : "r+b";
+ 
+-    FILE *f = fopen(host, mode);
+-    if (!f && (flags & PSP_O_CREAT)) f = fopen(host, "w+b");
++    FILE *f = open_host_file(host, mode);
++    if (!f && (flags & PSP_O_CREAT)) f = open_host_file(host, "w+b");
+     /* PSPRECOMP_TRACE_IO=1 names every open and whether it worked. A game
+      * that cannot find its assets usually does not crash; it waits. */
+     if (getenv("PSPRECOMP_TRACE_IO"))
+-        fprintf(stderr, "io: open \"%s\" -> \"%s\" flags 0x%X: %s\n",
+-                guest, host, flags, f ? "ok" : "not found");
++        fprintf(stderr, "io: open \"%s\" -> \"%s\" flags 0x%X: %s pc=%08X ra=%08X\n",
++                guest, host, flags, f ? "ok" : "not found",
++                psp_cpu.pc, psp_cpu.r[PSP_REG_RA]);
+     if (!f) {
+         /* A failed open is normal (a game probing for a save file) and is not
+          * worth a warning, but the mapped path is worth knowing when a game
+@@ -136,6 +249,8 @@ static void hle_Open(void) {
+         if (g_file[i].used) continue;
+         g_file[i].f = f;
+         g_file[i].used = 1;
++        g_file[i].device_root = 0;
++        g_file[i].block_device = 0;
+         psp_ret((uint32_t)(i + 3));   /* 0-2 are reserved for the std streams */
+         return;
+     }
+@@ -163,6 +278,63 @@ static void stat_date(uint32_t at, time_t value) {
+     psp_write16(at + 10, (uint16_t)date.tm_sec);
+ }
+ 
++static uint32_t iso_path_sector(const char *guest) {
++    if (!g_umd_image[0] || !is_umd_path(guest)) return 0;
++    const char *path = guest + (guest[0] == 'd' ? 6 : 5);
++    FILE *iso = open_host_file(g_umd_image, "rb");
++    if (!iso) return 0;
++    uint8_t sector[2048];
++    if (fseek(iso, 16L * 2048L, SEEK_SET) != 0 ||
++        fread(sector, 1, sizeof sector, iso) != sizeof sector ||
++        sector[0] != 1 || memcmp(sector + 1, "CD001", 5) != 0) {
++        fclose(iso); return 0;
++    }
++    const uint8_t *root = sector + 156;
++    if (root[0] < 34) { fclose(iso); return 0; }
++    uint32_t current = (uint32_t)root[2] | ((uint32_t)root[3] << 8) |
++                       ((uint32_t)root[4] << 16) | ((uint32_t)root[5] << 24);
++    while (*path == '/' || *path == '\\') path++;
++    while (*path) {
++        char component[256]; size_t n = 0;
++        while (*path && *path != '/' && *path != '\\' && n + 1 < sizeof component)
++            component[n++] = *path++;
++        component[n] = 0;
++        while (*path == '/' || *path == '\\') path++;
++        if (!n || fseek(iso, (long)((uint64_t)current * 2048), SEEK_SET) != 0 ||
++            fread(sector, 1, sizeof sector, iso) != sizeof sector) {
++            current = 0; break;
++        }
++        uint32_t found = 0;
++        for (size_t off = 0; off < sizeof sector;) {
++            uint8_t len = sector[off];
++            if (!len) break;
++            if (len < 34 || off + len > sizeof sector) break;
++            uint8_t name_len = sector[off + 32];
++            if (33u + name_len <= len && name_len) {
++                const uint8_t *name = sector + off + 33;
++                size_t cmp_len = name_len;
++                for (size_t i = 0; i < cmp_len; i++)
++                    if (name[i] == ';') { cmp_len = i; break; }
++                int same = cmp_len == n;
++                for (size_t i = 0; same && i < n; i++)
++                    same = toupper(name[i]) == toupper((unsigned char)component[i]);
++                if (same) {
++                    found = (uint32_t)sector[off + 2] |
++                            ((uint32_t)sector[off + 3] << 8) |
++                            ((uint32_t)sector[off + 4] << 16) |
++                            ((uint32_t)sector[off + 5] << 24);
++                    break;
++                }
++            }
++            off += len;
++        }
++        if (!found) { current = 0; break; }
++        current = found;
++    }
++    fclose(iso);
++    return current;
++}
++
+ static void hle_Getstat(void) {
+     uint32_t name = psp_arg(0), out = psp_arg(1);
+     char guest[512], host[1024];
+@@ -181,12 +353,15 @@ static void hle_Getstat(void) {
+     map_path(guest, host, sizeof host);
+ #ifdef _WIN32
+     struct _stat64 st;
+-    int rc = _stat64(host, &st);
++    int rc = host_stat_path(host, &st);
+ #else
+     struct stat st;
+     int rc = stat(host, &st);
+ #endif
+     if (rc != 0) {
++        if (getenv("PSPRECOMP_TRACE_IO"))
++            fprintf(stderr, "io: stat \"%s\" -> \"%s\": fail errno=%d pc=%08X ra=%08X\n",
++                    guest, host, errno, psp_cpu.pc, psp_cpu.r[PSP_REG_RA]);
+         uint32_t error = 0x80010005u;  /* EIO for other host failures */
+         if (errno == ENOENT || errno == ENOTDIR) error = 0x80010002u;
+         else if (errno == EACCES) error = 0x8001000Du;
+@@ -207,6 +382,8 @@ static void hle_Getstat(void) {
+     uint64_t size = (uint64_t)st.st_size;
+     psp_write32(out + 8, (uint32_t)size);
+     psp_write32(out + 12, (uint32_t)(size >> 32));
++    /* st_private[0] is the UMD file's ISO9660 extent LBN. */
++    if (is_umd_path(guest)) psp_write32(out + 64, iso_path_sector(guest));
+ #ifdef __APPLE__
+     stat_date(out + 16, st.st_birthtime);
+ #else
+@@ -214,6 +391,9 @@ static void hle_Getstat(void) {
+ #endif
+     stat_date(out + 32, st.st_atime);
+     stat_date(out + 48, st.st_mtime);
++    if (getenv("PSPRECOMP_TRACE_IO"))
++        fprintf(stderr, "io: stat \"%s\" -> \"%s\": ok pc=%08X ra=%08X\n",
++                guest, host, psp_cpu.pc, psp_cpu.r[PSP_REG_RA]);
+     psp_ret(0);
+ }
+ 
+@@ -226,9 +406,11 @@ static io_file *fd_arg(void) {
+ static void hle_Close(void) {
+     io_file *h = fd_arg();
+     if (!h) { psp_ret(0x80020323); return; }
+-    fclose(h->f);
++    if (h->f) fclose(h->f);
+     h->f = NULL;
+     h->used = 0;
++    h->device_root = 0;
++    h->block_device = 0;
+     psp_ret(0);
+ }
+ 
+@@ -236,22 +418,62 @@ static void hle_Read(void) {
+     io_file *h = fd_arg();
+     uint32_t dst = psp_arg(1), size = psp_arg(2);
+     if (!h) { psp_ret(0x80020323); return; }
++    if (h->device_root) {
++        if (getenv("PSPRECOMP_TRACE_IO"))
++            fprintf(stderr, "io: read directory fd=%u dst=%08X size=%u pc=%08X ra=%08X\n",
++                    psp_arg(0), dst, size, psp_cpu.pc, psp_cpu.r[PSP_REG_RA]);
++        psp_ret(0x80010015u);
++        return;
++    }
+     if (!size) { psp_ret(0); return; }
+ 
+     /* Read through a host buffer and then place it, so a read that straddles
+      * the end of a guest region is rejected by the memory layer rather than
+      * writing past it. */
+-    uint8_t *tmp = (uint8_t *)malloc(size);
++    uint64_t alloc_size = h->block_device ? (uint64_t)size * 2048u : size;
++    if (alloc_size > UINT32_MAX) { psp_ret(0x80020190); return; }
++    uint8_t *tmp = (uint8_t *)malloc((size_t)alloc_size);
+     if (!tmp) { psp_ret(0x80020190); return; }
+ 
+-    size_t got = fread(tmp, 1, size, h->f);
+-    if (got && psp_mem_write_block(dst, tmp, (uint32_t)got) != 0) {
++    long start = h->block_device ? ftell(h->f) : 0;
++    size_t got = h->block_device ? fread(tmp, 2048, size, h->f) : fread(tmp, 1, size, h->f);
++    if (getenv("PSPRECOMP_TRACE_IO"))
++        fprintf(stderr, "io: read fd=%u requested=%u got=%zu pc=%08X ra=%08X\n",
++                psp_arg(0), size, got, psp_cpu.pc, psp_cpu.r[PSP_REG_RA]);
++    uint32_t transferred = h->block_device ? (uint32_t)(got * 2048u) : (uint32_t)got;
++    if (transferred && psp_mem_write_block(dst, tmp, transferred) != 0) {
+         /* Fall back to byte-at-a-time so a partially mapped destination still
+          * gets what fits, and the bad-access counter records the rest. */
+-        for (size_t i = 0; i < got; i++) psp_write8(dst + (uint32_t)i, tmp[i]);
++        for (uint32_t i = 0; i < transferred; i++) psp_write8(dst + i, tmp[i]);
++    }
++    if (getenv("PSPRECOMP_TRACE_IO")) {
++        char content[4096 + 80];
++        size_t used = 0;
++        const uint8_t *guest = transferred ? (const uint8_t *)psp_mem_ptr(dst, transferred) : NULL;
++        if (!guest && transferred) {
++            used = (size_t)snprintf(content, sizeof content, "<unmapped>");
++        } else {
++            size_t first = transferred <= 2048 ? transferred : 32;
++            for (size_t i = 0; i < first && used + 2 < sizeof content; i++)
++                used += (size_t)snprintf(content + used, sizeof content - used,
++                                         "%02X", guest[i]);
++            if (transferred > 2048) {
++                used += (size_t)snprintf(content + used, sizeof content - used, "...(omitted)... ");
++                for (uint32_t i = transferred - 32; i < transferred && used + 2 < sizeof content; i++)
++                    used += (size_t)snprintf(content + used, sizeof content - used,
++                                             "%02X", guest[i]);
++            }
++        }
++        content[used] = ' ';
++        fprintf(stderr,
++                "io: read fd=%u requested=%u %s got=%zu bytes=%u sector=%ld "
++                "pc=%08X ra=%08X guest=%s\n",
++                psp_arg(0), size, h->block_device ? "sectors" : "bytes",
++                got, transferred, h->block_device ? start / 2048 : -1L,
++                psp_cpu.pc, psp_cpu.r[PSP_REG_RA], content);
+     }
+     free(tmp);
+-    g_bytes_read += got;
++    g_bytes_read += transferred;
+     psp_ret((uint32_t)got);
+ }
+ 
+@@ -267,6 +489,7 @@ static void hle_Write(void) {
+         return;
+     }
+     if (!h) { psp_ret(0x80020323); return; }
++    if (h->device_root) { psp_ret(0x80010015u); return; }
+ 
+     uint8_t *tmp = (uint8_t *)malloc(size ? size : 1);
+     if (!tmp) { psp_ret(0x80020190); return; }
+@@ -284,16 +507,65 @@ static void hle_Lseek(void) {
+     io_file *h = fd_arg();
+     uint64_t off = (uint64_t)psp_arg(2) | ((uint64_t)psp_arg(3) << 32);
+     uint32_t whence = psp_arg(4);
++    if (getenv("PSPRECOMP_TRACE_IO"))
++        fprintf(stderr, "io: seek fd=%u root=%d offset=%lld whence=%u pc=%08X ra=%08X\n",
++                psp_arg(0), h ? h->device_root : -1,
++                (long long)(int64_t)off, whence, psp_cpu.pc,
++                psp_cpu.r[PSP_REG_RA]);
+     if (!h) { psp_ret(0x80020323); return; }
++    if (h->device_root && !h->f) {
++        if (getenv("PSPRECOMP_TRACE_IO"))
++            fprintf(stderr, "io: seek root fd=%u offset=%lld whence=%u pc=%08X ra=%08X\n",
++                    psp_arg(0), (long long)(int64_t)off, whence,
++                    psp_cpu.pc, psp_cpu.r[PSP_REG_RA]);
++        psp_ret(0x80010015u);
++        return;
++    }
+ 
+     int w = (whence == 1) ? SEEK_CUR : (whence == 2) ? SEEK_END : SEEK_SET;
+-    if (fseek(h->f, (long)(int64_t)off, w) != 0) { psp_ret(0xFFFFFFFFu); return; }
++    if (whence > 2) { psp_ret(0x80010016u); return; }
++    if (h->block_device) {
++        int64_t target = (int64_t)off;
++        if (w == SEEK_CUR) { long pos = ftell(h->f); if (pos < 0) { psp_ret(0xFFFFFFFFu); return; } target += pos / 2048; }
++        else if (w == SEEK_END) { if (fseek(h->f, 0, SEEK_END) != 0) { psp_ret(0xFFFFFFFFu); return; } long end = ftell(h->f); if (end < 0) { psp_ret(0xFFFFFFFFu); return; } target += end / 2048; }
++        if (target < 0 || (uint64_t)target > (uint64_t)LONG_MAX / 2048u || fseek(h->f, (long)(target * 2048), SEEK_SET) != 0) { psp_ret(0xFFFFFFFFu); return; }
++        psp_cpu.r[PSP_REG_V0] = (uint32_t)target; psp_cpu.r[PSP_REG_V1] = (uint32_t)((uint64_t)target >> 32); return;
++    }
++    int64_t seek_off = (int64_t)off;
++    if (seek_off < LONG_MIN || seek_off > LONG_MAX ||
++        fseek(h->f, (long)seek_off, w) != 0) { psp_ret(0xFFFFFFFFu); return; }
+ 
+     long pos = ftell(h->f);
+     psp_cpu.r[PSP_REG_V0] = (uint32_t)pos;
+     psp_cpu.r[PSP_REG_V1] = 0;
+ }
+ 
++static void hle_Lseek32(void) {
++    io_file *h = fd_arg();
++    int32_t offset = (int32_t)psp_arg(1);
++    uint32_t whence = psp_arg(2);
++    if (!h) { psp_ret(0x80020323u); return; }
++    if (h->device_root) { psp_ret(0x80010015u); return; }
++    int w = (whence == 1) ? SEEK_CUR : (whence == 2) ? SEEK_END : SEEK_SET;
++    if (whence > 2) { psp_ret(0x80010016u); return; }
++    if (h->block_device) {
++        int64_t current = (int64_t)ftell(h->f) / 2048;
++        if (w == SEEK_CUR) current += offset;
++        else if (w == SEEK_END) {
++            if (fseek(h->f, 0, SEEK_END) != 0) { psp_ret(0xFFFFFFFFu); return; }
++            current = (int64_t)ftell(h->f) / 2048 + offset;
++        } else current = offset;
++        if (current < 0 || current > LONG_MAX / 2048 ||
++            fseek(h->f, (long)(current * 2048), SEEK_SET) != 0) {
++            psp_ret(0xFFFFFFFFu); return;
++        }
++        psp_ret((uint32_t)current);
++        return;
++    }
++    if (fseek(h->f, (long)offset, w) != 0) { psp_ret(0xFFFFFFFFu); return; }
++    psp_ret((uint32_t)ftell(h->f));
++}
++
+ static void hle_Rename(void) {
+     char a[512], b[512], ha[1024], hb[1024];
+     psp_str(psp_arg(0), a, sizeof a);
+@@ -385,6 +657,7 @@ void psp_io_register(void) {
+     psp_hle_register(0x6A638D83, "IoFileMgrForUser", "sceIoRead",   hle_Read);
+     psp_hle_register(0x42EC03AC, "IoFileMgrForUser", "sceIoWrite",  hle_Write);
+     psp_hle_register(0x27EB27B8, "IoFileMgrForUser", "sceIoLseek",  hle_Lseek);
++    psp_hle_register(0x68963324, "IoFileMgrForUser", "sceIoLseek32", hle_Lseek32);
+     psp_hle_register(0x779103A0, "IoFileMgrForUser", "sceIoRename", hle_Rename);
+     psp_hle_register(0xB29DDF9C, "IoFileMgrForUser", "sceIoDopen",  hle_Dopen);
+     psp_hle_register(0xE3EB004C, "IoFileMgrForUser", "sceIoDread",  hle_Dread);
+diff --git a/src/hle/misc.c b/src/hle/misc.c
+index c35feba..af15053 100644
+--- a/src/hle/misc.c
++++ b/src/hle/misc.c
+@@ -124,6 +124,42 @@ static void hle_RegisterExitCallback(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
+ static void hle_GetModuleId(void)          { psp_ret(PSP_MAIN_MODULE_ID); }
+ static void hle_GetModuleIdByAddress(void) { psp_ret(PSP_MAIN_MODULE_ID); }
+ static void hle_ModuleOk(void)             { psp_ret(SCE_KERNEL_ERROR_OK); }
++static void hle_SetGPO(void)                { (void)psp_arg(0); psp_ret(SCE_KERNEL_ERROR_OK); }
++
++#define PSP_UMD_PRESENT 0x02u
++#define PSP_UMD_READY 0x20u
++#define PSP_UMD_READABLE 0x40u
++static int g_umd_active;
++
++static void hle_UmdGetDriveStat(void) {
++    psp_ret(PSP_UMD_PRESENT | PSP_UMD_READY |
++            (g_umd_active ? PSP_UMD_READABLE : 0));
++}
++
++static void hle_UmdActivate(void) {
++    uint32_t mode = psp_arg(0);
++    uint32_t name_ptr = psp_arg(1);
++    char name[16];
++    if (!name_ptr || !psp_mem_ptr(name_ptr, 1)) {
++        psp_ret(SCE_KERNEL_ERROR_ILLEGAL_ADDR);
++        return;
++    }
++    psp_str(name_ptr, name, sizeof name);
++    if (mode != 1 || strcmp(name, "disc0:") != 0) {
++        psp_ret(SCE_KERNEL_ERROR_ILLEGAL_ARGUMENT);
++        return;
++    }
++    g_umd_active = 1;
++    psp_ret(SCE_KERNEL_ERROR_OK);
++}
++
++static void hle_UmdWaitDriveStat(void) {
++    uint32_t requested = psp_arg(0);
++    uint32_t current = PSP_UMD_PRESENT | PSP_UMD_READY |
++                       (g_umd_active ? PSP_UMD_READABLE : 0);
++    psp_ret((requested & current) == requested ? SCE_KERNEL_ERROR_OK :
++            SCE_KERNEL_ERROR_WAIT_TIMEOUT);
++}
+ 
+ /* ---- sceCtrl ------------------------------------------------------------- */
+ 
+@@ -318,6 +354,7 @@ void psp_misc_reset(void) {
+     /* The interrupt mask is per thread and lives in the scheduler; a reset
+      * here cannot reach another thread's bracket, and should not. */
+     g_exit_requested = 0;
++    g_umd_active = 0;
+     ctrl_lock();
+     g_buttons = 0;
+     g_analog_x = g_analog_y = 128;
+@@ -344,6 +381,10 @@ void psp_misc_register(void) {
+     psp_hle_register(0x91E4F6A7, "UtilsForUser", "sceKernelLibcClock",        hle_LibcClock);
+     psp_hle_register(0x71EC4271, "UtilsForUser", "sceKernelLibcGettimeofday", hle_LibcGettimeofday);
+     psp_hle_register(0x37FB5C42, "UtilsForUser", "sceKernelGetGPI",           hle_GetGPI);
++    psp_hle_register(0x6AD345D7, "UtilsForKernel", "sceKernelSetGPO",       hle_SetGPO);
++    psp_hle_register(0x6B4A146C, "sceUmdUser", "sceUmdGetDriveStat", hle_UmdGetDriveStat);
++    psp_hle_register(0xC6183D47, "sceUmdUser", "sceUmdActivate",     hle_UmdActivate);
++    psp_hle_register(0x8EF08FCE, "sceUmdUser", "sceUmdWaitDriveStat",hle_UmdWaitDriveStat);
+ 
+     psp_hle_register(0x172D316E, "StdioForUser", "sceKernelStdin",  hle_Stdin);
+     psp_hle_register(0xA6BAB2E9, "StdioForUser", "sceKernelStdout", hle_Stdout);
+diff --git a/src/hle/sysmem.c b/src/hle/sysmem.c
+index b084e6e..2d23a5e 100644
+--- a/src/hle/sysmem.c
++++ b/src/hle/sysmem.c
+@@ -15,6 +15,7 @@
+ #include "psprecomp/hle.h"
+ 
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ /* Placement policies, as passed in the `type` argument. */
+@@ -39,13 +40,27 @@ static mem_block g_block[MAX_BLOCKS];
+ static uint32_t  g_next_uid;
+ static uint32_t  g_heap_lo, g_heap_hi;
+ 
++#define MAX_FPLS 64
++#define FPL_UID_BASE 0x00020000u
++typedef struct {
++    uint32_t uid, addr, stride, count, outstanding;
++    char name[32];
++    uint8_t *allocated;
++    int used;
++} fpl;
++static fpl g_fpl[MAX_FPLS];
++static uint32_t g_next_fpl_uid;
++
+ /* Default user heap. Modules load at 0x08800000 and are a few megabytes, so
+  * starting above them keeps the allocator from handing out memory the module
+  * itself occupies. A host that knows its real layout should narrow this. */
+-#define DEFAULT_HEAP_LO 0x08C00000u
++#define DEFAULT_HEAP_LO 0x09800000u
+ #define DEFAULT_HEAP_HI (PSP_RAM_BASE + PSP_RAM_SIZE)
+ 
+ void psp_sysmem_reset(void) {
++    for (int i = 0; i < MAX_FPLS; i++) free(g_fpl[i].allocated);
++    memset(g_fpl, 0, sizeof g_fpl);
++    g_next_fpl_uid = FPL_UID_BASE;
+     memset(g_block, 0, sizeof g_block);
+     g_next_uid = UID_BASE;
+     g_heap_lo = DEFAULT_HEAP_LO;
+@@ -261,6 +276,102 @@ static void hle_Printf(void) {
+  * down its out-of-memory path while the memory is right there. */
+ static void hle_MaxFreeMemSize(void) { psp_ret(psp_sysmem_free()); }
+ 
++static fpl *find_fpl(uint32_t uid) {
++    for (int i = 0; i < MAX_FPLS; i++)
++        if (g_fpl[i].used && g_fpl[i].uid == uid) return &g_fpl[i];
++    return NULL;
++}
++
++static void hle_CreateFpl(void) {
++    uint32_t block_size = psp_arg(3);
++    uint32_t count = psp_arg(4);
++    if (!block_size || !count || block_size > UINT32_MAX - 3u) {
++        psp_ret(SCE_KERNEL_ERROR_ILLEGAL_ARGUMENT);
++        return;
++    }
++    uint32_t stride = (block_size + 3u) & ~3u;
++    if (count > UINT32_MAX / stride) {
++        psp_ret(SCE_KERNEL_ERROR_NO_MEMORY);
++        return;
++    }
++    uint32_t total = stride * count;
++    if (total > psp_sysmem_free()) {
++        psp_ret(SCE_KERNEL_ERROR_NO_MEMORY);
++        return;
++    }
++    fpl *pool = NULL;
++    for (int i = 0; i < MAX_FPLS; i++)
++        if (!g_fpl[i].used) { pool = &g_fpl[i]; break; }
++    if (!pool) { psp_ret(SCE_KERNEL_ERROR_NO_MEMORY); return; }
++    uint32_t addr = psp_sysmem_alloc(total, 0);
++    if (!addr) { psp_ret(SCE_KERNEL_ERROR_NO_MEMORY); return; }
++    uint8_t *allocated = (uint8_t *)calloc(count, sizeof *allocated);
++    if (!allocated) {
++        psp_sysmem_release(addr);
++        psp_ret(SCE_KERNEL_ERROR_NO_MEMORY);
++        return;
++    }
++    memset(pool, 0, sizeof *pool);
++    psp_str(psp_arg(0), pool->name, sizeof pool->name);
++    pool->uid = g_next_fpl_uid++;
++    pool->addr = addr;
++    pool->stride = stride;
++    pool->count = count;
++    pool->allocated = allocated;
++    pool->used = 1;
++    psp_ret(pool->uid);
++}
++
++static void hle_AllocateFpl(void) {
++    fpl *pool = find_fpl(psp_arg(0));
++    uint32_t out = psp_arg(1);
++    if (!pool) { psp_ret(SCE_KERNEL_ERROR_UNKNOWN_UID); return; }
++    if (!out || !psp_mem_ptr(out, 4)) {
++        psp_ret(SCE_KERNEL_ERROR_ILLEGAL_ADDR);
++        return;
++    }
++    for (uint32_t i = 0; i < pool->count; i++) {
++        if (pool->allocated[i]) continue;
++        pool->allocated[i] = 1;
++        pool->outstanding++;
++        psp_write32(out, pool->addr + i * pool->stride);
++        psp_ret(SCE_KERNEL_ERROR_OK);
++        return;
++    }
++    psp_ret(SCE_KERNEL_ERROR_WAIT_TIMEOUT);
++}
++
++static void hle_FreeFpl(void) {
++    fpl *pool = find_fpl(psp_arg(0));
++    uint32_t addr = psp_arg(1);
++    if (!pool) { psp_ret(SCE_KERNEL_ERROR_UNKNOWN_UID); return; }
++    if (addr < pool->addr || (addr - pool->addr) % pool->stride) {
++        psp_ret(SCE_KERNEL_ERROR_ILLEGAL_MEMBLOCK);
++        return;
++    }
++    uint32_t i = (addr - pool->addr) / pool->stride;
++    if (i >= pool->count || !pool->allocated[i]) {
++        psp_ret(SCE_KERNEL_ERROR_ILLEGAL_MEMBLOCK);
++        return;
++    }
++    pool->allocated[i] = 0;
++    pool->outstanding--;
++    psp_ret(SCE_KERNEL_ERROR_OK);
++}
++
++static void hle_DeleteFpl(void) {
++    fpl *pool = find_fpl(psp_arg(0));
++    if (!pool) { psp_ret(SCE_KERNEL_ERROR_UNKNOWN_UID); return; }
++    if (pool->outstanding) {
++        psp_ret(SCE_KERNEL_ERROR_ILLEGAL_MEMBLOCK);
++        return;
++    }
++    psp_sysmem_release(pool->addr);
++    free(pool->allocated);
++    memset(pool, 0, sizeof *pool);
++    psp_ret(SCE_KERNEL_ERROR_OK);
++}
++
+ void psp_sysmem_register(void) {
+     /* NIDs are SHA-1(name)[0:4] little-endian; tests/test_hle.c verifies every
+      * pair below, so a mistyped NID cannot survive. */
+@@ -271,4 +382,8 @@ void psp_sysmem_register(void) {
+     psp_hle_register(0xF77D77CB, "SysMemUserForUser", "sceKernelSetCompilerVersion",   hle_SetCompilerVersion);
+     psp_hle_register(0x13A5ABEF, "SysMemUserForUser", "sceKernelPrintf",               hle_Printf);
+     psp_hle_register(0xA291F107, "SysMemUserForUser", "sceKernelMaxFreeMemSize",       hle_MaxFreeMemSize);
++    psp_hle_register(0xC07BB470, "ThreadManForUser", "sceKernelCreateFpl",    hle_CreateFpl);
++    psp_hle_register(0xD979E9BF, "ThreadManForUser", "sceKernelAllocateFpl",  hle_AllocateFpl);
++    psp_hle_register(0xF6414A71, "ThreadManForUser", "sceKernelFreeFpl",      hle_FreeFpl);
++    psp_hle_register(0xED1410E0, "ThreadManForUser", "sceKernelDeleteFpl",    hle_DeleteFpl);
+ }
+diff --git a/src/hle/threadman.c b/src/hle/threadman.c
+index ba2ae51..308a24f 100644
+--- a/src/hle/threadman.c
++++ b/src/hle/threadman.c
+@@ -127,6 +127,8 @@ typedef struct {
+      * park_us(). Cleared by the thread itself on its first acquisition, so it
+      * cannot outlive the thing it describes. */
+     int      cpu_pending;
++    int      cpu_ready;
++    uint64_t ready_seq;
+ 
+     /* Where this thread's registers live while it does not hold the CPU. */
+     psp_cpu_state ctx;
+@@ -226,7 +228,7 @@ static int          g_cb_delivering;        /* re-entrance guard, see deliver_ca
+ static psp_vpl       g_vpl[MAX_VPLS];
+ static psp_vpl_block g_vplblk[MAX_VPL_BLOCKS];
+ static uint32_t     g_next_uid;
+-static psp_thread  *g_current;      /* whose registers are in psp_cpu, or NULL */
++static HOST_TLS psp_thread *g_current; /* current guest thread on this host thread */
+ /* The host thread's own record. It has to be separate from g_current: the
+  * thread that is ending clears g_current, and the next thread to run is then
+  * left with no idea which record is its own -- which silently turns every park
+@@ -252,8 +254,8 @@ static int             g_baton_owned;
+  * parker reads it to decide whether it may take the CPU back (see the handover
+  * below); a thread that is waiting there has nowhere else to be, so it takes
+  * the baton as soon as it is free -- the wait cannot be a deadlock. */
+-static int             g_baton_waiters;
+ static uint64_t        g_baton_takes;      /* every acquisition, by anyone */
++static uint64_t        g_ready_sequence;
+ #endif
+ static uint64_t        g_handovers;        /* parks that handed the CPU over */
+ static uint64_t        g_handovers_expired;
+@@ -299,23 +301,48 @@ static uint64_t g_trace_n;
+ } while (0)
+ 
+ #if PSPRECOMP_REAL_THREADS
++static int thread_precedes(const psp_thread *a, const psp_thread *b) {
++    if (a->priority != b->priority) return a->priority < b->priority;
++    return a->ready_seq < b->ready_seq;
++}
++
++static int cpu_turn_locked(const psp_thread *candidate) {
++    for (int i = 0; i < MAX_THREADS; i++) {
++        psp_thread *t = &g_thread[i];
++        if (!t->used || (!t->cpu_pending && !t->cpu_ready) || t == candidate)
++            continue;
++        if (!candidate || thread_precedes(t, candidate)) return 0;
++    }
++    return 1;
++}
++
+ static void baton_acquire(void) {
+-    if (g_tls_depth > 0) { g_tls_depth++; return; }   /* already ours */
++    if (g_tls_depth > 0) { g_tls_depth++; return; }
++    psp_thread *candidate = g_tls_me;
+     host_mutex_lock(&g_baton_m);
+-    g_baton_waiters++;
+-    while (g_baton_owned) host_cond_wait(&g_baton_cv, &g_baton_m);
+-    g_baton_waiters--;
++    if (candidate && !candidate->cpu_pending && !candidate->cpu_ready) {
++        candidate->cpu_ready = 1;
++        candidate->ready_seq = ++g_ready_sequence;
++    }
++    while (g_baton_owned || !cpu_turn_locked(candidate))
++        host_cond_wait(&g_baton_cv, &g_baton_m);
+     g_baton_owned = 1;
+     g_baton_takes++;
++    if (candidate) {
++        candidate->cpu_pending = 0;
++        candidate->cpu_ready = 0;
++    }
+     g_tls_depth = 1;
+     g_switches++;
+-    /* Whoever is holding a park open for a handover has just got what it was
+-     * waiting for. */
+     host_cond_broadcast(&g_baton_cv);
+     TRACE_SCHED("acquired\n");
+     host_mutex_unlock(&g_baton_m);
+ }
+ 
++static void baton_release(void);
++void psp_threadman_hle_enter(void) { baton_acquire(); }
++void psp_threadman_hle_leave(void) { baton_release(); }
++
+ static void baton_release(void) {
+     if (g_tls_depth == 0) return;
+     if (--g_tls_depth) return;
+@@ -326,49 +353,6 @@ static void baton_release(void) {
+     host_mutex_unlock(&g_baton_m);
+ }
+ 
+-/* Is anyone waiting for the CPU? Two shapes, and both are certain to take it:
+- * a thread that has been started and has never run, and a host thread already
+- * sitting in baton_acquire. Neither is waiting for anything else, so a parker
+- * that lets them go first cannot be left waiting for an event that never
+- * comes. */
+-static int cpu_wanted_locked(void) {
+-    /* Guest records may change while another guest owns the CPU. Do not
+-     * inspect them until the baton is free (all mutations then happen-before
+-     * this lock acquisition). */
+-    if (g_baton_owned || g_baton_waiters > 0) return 1;
+-    for (int i = 0; i < MAX_THREADS; i++)
+-        if (g_thread[i].used && g_thread[i].cpu_pending) return 1;
+-    return 0;
+-}
+-
+-/* The handover: what "a park gives the CPU away" has to mean.
+- *
+- * Releasing the baton and taking it straight back makes the handover a race
+- * with the host's own scheduler -- and the host's scheduler is free to run the
+- * parking thread first. Measured, and it is why this exists: a thread started
+- * just before a delay had not been scheduled yet when the delay ended (the park
+- * waits REAL_TICK_US of *host* time for a wakeup that a delay never gets), so
+- * the delay returned before the thread it was supposed to let through had run.
+- * A guest never sees that: on one core a started thread of equal priority runs.
+- * The starter's own test flaked about one run in ten on it.
+- *
+- * So the CPU is not taken back while someone wants it. Bounded anyway, and it
+- * says so when the bound is reached: the alternative to a capped wait is a run
+- * with nothing in it, and a wait that gives up has to be distinguishable from a
+- * wait that was never needed. In practice this resolves in microseconds --
+- * the thread it waits for is already blocked on the baton. */
+-#define HANDOVER_CAP_US 20000    /* 20 ms of host time */
+-static int handover_wait_locked(void) {
+-    uint64_t dl = host_deadline_us() + HANDOVER_CAP_US;
+-
+-    while (cpu_wanted_locked()) {
+-        if (host_cond_until(&g_baton_cv, &g_baton_m, dl)) {
+-            return 1;
+-        }
+-    }
+-    return 0;
+-}
+-
+ /* Give the CPU away and wait to be woken, or for `timeout_us` of *virtual*
+  * time. A zero timeout waits for a wakeup only; every caller inside the guest
+  * passes a tick, so no wait can be unbounded in practice.
+@@ -389,9 +373,9 @@ static int park_us(uint64_t timeout_us) {
+ 
+     TRACE_SCHED("park enter: depth=%d t=%s\n", depth, t ? t->name : "(none)");
+     uint64_t takes0 = 0;
+-    if (depth) {                        /* give the CPU away, however nested */
++    if (depth) {
+         host_mutex_lock(&g_baton_m);
+-        takes0 = g_baton_takes;         /* to see, below, whether anyone ran */
++        takes0 = g_baton_takes;
+         g_baton_owned = 0;
+         host_cond_broadcast(&g_baton_cv);
+         host_mutex_unlock(&g_baton_m);
+@@ -417,23 +401,12 @@ static int park_us(uint64_t timeout_us) {
+     }
+ 
+     if (depth) {
++        baton_acquire();
+         host_mutex_lock(&g_baton_m);
+-        /* The handover, before the CPU is taken back: a started thread that has
+-         * never run, or a host thread already queued for the baton, goes first.
+-         * Without this the re-acquire below is a race with the host's scheduler
+-         * -- see handover_wait_locked(). */
+-        int handed = (g_baton_takes != takes0);   /* someone ran while we were parked */
+-        int expired = 0;
+-        if (cpu_wanted_locked()) { expired = handover_wait_locked(); handed = 1; }
+-        while (g_baton_owned) host_cond_wait(&g_baton_cv, &g_baton_m);
+-        g_baton_owned = 1;
+-        g_switches++;
++        int handed = g_baton_takes != takes0;
+         host_mutex_unlock(&g_baton_m);
+         g_tls_depth = depth;
+         if (handed) g_handovers++;
+-        if (expired && g_handovers_expired++ == 0)
+-            fprintf(stderr, "psprecomp: CPU handover exceeded %d ms; further expiries are counted\n",
+-                    HANDOVER_CAP_US / 1000);
+     }
+ 
+     if (timeout_us) g_vtime_us += timeout_us;
+@@ -444,6 +417,8 @@ static int park_us(uint64_t timeout_us) {
+ }
+ 
+ #else
++void psp_threadman_hle_enter(void) {}
++void psp_threadman_hle_leave(void) {}
+ /* Inline mode has no host threads and never waits in real time. */
+ static int park_us(uint64_t timeout_us) {
+     g_vtime_us += timeout_us;
+@@ -460,6 +435,12 @@ static void trace_sched_enable(void) {
+ static void wake_thread(psp_thread *t) {
+     if (!t->wlock_ready) return;
+     host_mutex_lock(&t->wlock);
++    if (t->waiting && !t->cpu_pending && !t->cpu_ready) {
++        host_mutex_lock(&g_baton_m);
++        t->cpu_ready = 1;
++        t->ready_seq = ++g_ready_sequence;
++        host_mutex_unlock(&g_baton_m);
++    }
+     t->woken = 1;
+     host_cond_signal(&t->wcv);
+     host_mutex_unlock(&t->wlock);
+@@ -558,8 +539,8 @@ void psp_threadman_reset(void) {
+     host_mutex_lock(&g_baton_m);
+     g_baton_owned = 1;
+     host_mutex_unlock(&g_baton_m);
+-    g_baton_waiters = 0;
+     g_baton_takes = 0;
++    g_ready_sequence = 0;
+ #endif
+     g_tls_depth = 1;
+     g_created = g_started = 0;
+@@ -586,6 +567,7 @@ static void boot_record(void) {
+     psp_thread *t = &g_thread[MAX_THREADS - 1];
+     t->uid = UID_BASE - 1;
+     snprintf(t->name, sizeof t->name, "boot");
++    t->priority = 0xFFFFFFFFu;
+     t->state = TH_RUNNING;
+     t->used = 1;
+ 
+@@ -782,7 +764,8 @@ static uint32_t wait_loop(int (*ready)(void *), void *ctx, uint64_t timeout_us,
+ static void *guest_thread_main(void *arg) {
+     psp_thread *t = (psp_thread *)arg;
+ 
+-    baton_acquire();                        /* wait for our turn on the CPU */
++    g_tls_me = t;
++    baton_acquire();                        /* wait for our deterministic CPU turn */
+     g_tls_me = t;
+     g_current = t;
+ 
+@@ -791,6 +774,7 @@ static void *guest_thread_main(void *arg) {
+      * set, everything else starts at zero. */
+     psp_cpu_reset();
+     psp_cpu.r[PSP_REG_GP] = t->gp;          /* as the kernel does: globals are $gp-relative */
++    psp_cpu.r[26] = 0x09F00000u;            /* loader TCB; libc reent is at +4 */
+     psp_cpu.r[PSP_REG_A0] = t->arglen;
+     psp_cpu.r[PSP_REG_A1] = t->argp;
+     /* Stack pointer starts at the top of the allocation, 16-byte aligned, with
+@@ -868,6 +852,13 @@ static void reap_deleted_threads(void) {
+ 
+ static void hle_CreateThread(void) {
+     /* (name, entry, priority, stackSize, attr, option) */
++    /* Snapshot the o32 arguments before helpers or host scheduling can touch
++     * the shared guest register file. */
++    uint32_t name_ptr = psp_arg(0);
++    uint32_t entry = psp_arg(1);
++    uint32_t priority = psp_arg(2);
++    uint32_t stack_size = psp_arg(3);
++    uint32_t attr = psp_arg(4);
+     reap_deleted_threads();
+     psp_thread *t = NULL;
+     for (int i = 0; i < MAX_THREADS - 1; i++)
+@@ -875,11 +866,11 @@ static void hle_CreateThread(void) {
+     if (!t) { psp_ret(SCE_KERNEL_ERROR_NO_MEMORY); return; }
+ 
+     memset(t, 0, sizeof *t);
+-    psp_str(psp_arg(0), t->name, sizeof t->name);
+-    t->entry      = psp_arg(1);
+-    t->priority   = psp_arg(2);
+-    t->stack_size = psp_arg(3);
+-    t->attr       = psp_arg(4);
++    psp_str(name_ptr, t->name, sizeof t->name);
++    t->entry      = entry;
++    t->priority   = priority;
++    t->stack_size = stack_size;
++    t->attr       = attr;
+     t->gp         = psp_cpu.r[PSP_REG_GP];
+ 
+     if (t->stack_size < 0x1000) t->stack_size = 0x1000;
+@@ -905,7 +896,10 @@ static void hle_CreateThread(void) {
+ 
+ static void hle_StartThread(void) {
+     /* (thid, arglen, argp) */
+-    psp_thread *t = find_thread(psp_arg(0));
++    uint32_t uid = psp_arg(0);
++    uint32_t arglen = psp_arg(1);
++    uint32_t argp = psp_arg(2);
++    psp_thread *t = find_thread(uid);
+     if (!t) { psp_ret(SCE_KERNEL_ERROR_ILLEGAL_THID); return; }
+ #if PSPRECOMP_REAL_THREADS
+     if (t->host_live) { psp_ret(SCE_KERNEL_ERROR_ILLEGAL_THID); return; }
+@@ -922,7 +916,8 @@ static void hle_StartThread(void) {
+     g_tls_intr_depth = 0;
+     g_current = g_tls_me = t;
+     psp_cpu.r[PSP_REG_A0] = psp_arg(1);
+-    psp_cpu.r[PSP_REG_A1] = psp_arg(2);
++    psp_cpu.r[PSP_REG_A1] = argp;
++    psp_cpu.r[26] = 0x09F00000u;
+     psp_cpu.r[PSP_REG_SP] = (t->stack_base + t->stack_size - 64) & ~15u;
+     psp_cpu.r[PSP_REG_RA] = 0;
+     t->state = TH_RUNNING;
+@@ -949,13 +944,17 @@ static void hle_StartThread(void) {
+ #endif
+ #if PSPRECOMP_REAL_THREADS
+ 
+-    t->arglen = psp_arg(1);
+-    t->argp   = psp_arg(2);
++    t->arglen = arglen;
++    t->argp   = argp;
+     t->state  = TH_READY;
+     /* Set before the host thread exists, so a park that happens between here and
+      * the new thread's first acquisition hands the CPU over instead of racing
+      * for it. That window is the whole reason this flag is not just `state`. */
++    host_mutex_lock(&g_baton_m);
+     t->cpu_pending = 1;
++    t->ready_seq = ++g_ready_sequence;
++    host_cond_broadcast(&g_baton_cv);
++    host_mutex_unlock(&g_baton_m);
+ 
+     t->exited = t->terminated = t->delete_after = 0;
+     int rc = host_thread_create(&t->host, HOST_STACK_BYTES, guest_thread_main, t);
+@@ -1176,6 +1175,29 @@ static void hle_GetSystemTimeWide(void) {
+     psp_cpu.r[PSP_REG_V1] = (uint32_t)(us >> 32);
+ }
+ 
++static void hle_GetSystemTimeLow(void) { psp_ret((uint32_t)now_us()); }
++
++static void hle_SysClock2USec(void) {
++    uint32_t clock_addr = psp_arg(0);
++    uint32_t sec_addr = psp_arg(1);
++    uint32_t usec_addr = psp_arg(2);
++    if (!psp_mem_ptr(clock_addr, 8) ||
++            (sec_addr && !psp_mem_ptr(sec_addr, 4)) ||
++            (usec_addr && !psp_mem_ptr(usec_addr, 4))) {
++        psp_ret(SCE_KERNEL_ERROR_ILLEGAL_ADDR);
++        return;
++    }
++    uint64_t clocks = psp_read32(clock_addr) |
++                      ((uint64_t)psp_read32(clock_addr + 4) << 32);
++    if (!sec_addr) {
++        if (usec_addr) psp_write32(usec_addr, (uint32_t)clocks);
++    } else {
++        psp_write32(sec_addr, (uint32_t)(clocks / 1000000u));
++        if (usec_addr) psp_write32(usec_addr, (uint32_t)(clocks % 1000000u));
++    }
++    psp_ret(SCE_KERNEL_ERROR_OK);
++}
++
+ /* ---- semaphores ---------------------------------------------------------- */
+ 
+ static psp_sema *find_sema(uint32_t id) {
+@@ -1666,6 +1688,8 @@ void psp_threadman_register(void) {
+ 
+     psp_hle_register(0xDB738F35, "ThreadManForUser", "sceKernelGetSystemTime",           hle_GetSystemTime);
+     psp_hle_register(0x82BC5777, "ThreadManForUser", "sceKernelGetSystemTimeWide",       hle_GetSystemTimeWide);
++    psp_hle_register(0x369ED59D, "ThreadManForUser", "sceKernelGetSystemTimeLow",        hle_GetSystemTimeLow);
++    psp_hle_register(0xBA6B92E2, "ThreadManForUser", "sceKernelSysClock2USec",            hle_SysClock2USec);
+ 
+     psp_hle_register(0xD6DA4BA1, "ThreadManForUser", "sceKernelCreateSema",              hle_CreateSema);
+     psp_hle_register(0x28B6489C, "ThreadManForUser", "sceKernelDeleteSema",              hle_DeleteSema);
+diff --git a/src/mem.c b/src/mem.c
+index 99da3ec..9fb4043 100644
+--- a/src/mem.c
++++ b/src/mem.c
+@@ -9,6 +9,10 @@
+ 
+ psp_memory psp_mem;
+ uint64_t   psp_mem_bad_access;
++/* Mapped module image; it aliases PSP RAM when its guest range permits. */
++static uint8_t *g_module;
++static uint32_t g_module_base, g_module_size;
++static int g_module_owned;
+ 
+ /* Watch writes to one address. "Which code writes this word" is a question
+  * that came up repeatedly and could only be answered by guessing; the write
+diff --git a/src/module.c b/src/module.c
+index 7e4aff8..e068340 100644
+--- a/src/module.c
++++ b/src/module.c
+@@ -76,9 +76,9 @@ int psp_module_load(const char *path, uint32_t span, psp_module *m) {
+  * module_start's, which returns once it has started the game's threads.
+  * ponytail: fixed addresses, proven on WTF; take them from sysmem if a title
+  * minds. */
+-#define START_STACK 0x08F00000u
+-#define TCB_ADDR    0x08800000u
+-#define REENT_ADDR  0x08800100u
++#define START_STACK 0x09FF0000u
++#define TCB_ADDR    0x09F00000u
++#define REENT_ADDR  0x09F00100u
+ 
+ uint32_t psp_module_start(const psp_module *m) {
+     psp_cpu.r[PSP_REG_GP] = m->gp;
+diff --git a/tests/test_hle.c b/tests/test_hle.c
+index b41d6ef..3357bad 100644
+--- a/tests/test_hle.c
++++ b/tests/test_hle.c
+@@ -49,6 +49,45 @@ static uint32_t call5(uint32_t nid, uint32_t a0, uint32_t a1, uint32_t a2,
+     return call(nid, a0, a1, a2, a3);
+ }
+ 
++static void test_sysclock_2_usec(void) {
++    const uint32_t clock = 0x08802000u;
++    const uint32_t sec = clock + 8;
++    const uint32_t usec = clock + 12;
++    psp_write32(clock, 12345678u);
++    psp_write32(clock + 4, 0);
++    CHECK(call(0xBA6B92E2u, clock, sec, usec, 0) == 0,
++          "sysclock conversion succeeds");
++    CHECK(psp_read32(sec) == 12 && psp_read32(usec) == 345678,
++          "sysclock splits into seconds and microseconds");
++    CHECK(call(0xBA6B92E2u, clock, 0, usec, 0) == 0,
++          "sysclock conversion supports a null seconds output");
++    CHECK(psp_read32(usec) == 12345678u,
++          "null seconds output copies the low clock word");
++    CHECK(call(0xBA6B92E2u, 0, sec, usec, 0) == SCE_KERNEL_ERROR_ILLEGAL_ADDR,
++          "invalid sysclock address is reported");
++}
++
++static void test_umd(void) {
++    const uint32_t GET_STAT = 0x6B4A146Cu;
++    const uint32_t ACTIVATE = 0xC6183D47u;
++    const uint32_t WAIT_STAT = 0x8EF08FCEu;
++    const uint32_t name = 0x08802100u;
++    const char disc[] = "disc0:";
++    for (uint32_t i = 0; i < sizeof disc; i++) psp_write8(name + i, (uint8_t)disc[i]);
++    CHECK(call(GET_STAT, 0, 0, 0, 0) == 0x22u,
++          "inserted UMD is present and ready before activation");
++    CHECK(call(ACTIVATE, 1, name, 0, 0) == 0,
++          "disc0 activation succeeds");
++    CHECK(call(GET_STAT, 0, 0, 0, 0) == 0x62u,
++          "activated UMD is readable");
++    CHECK(call(WAIT_STAT, 0x60u, 0, 0, 0) == 0,
++          "wait succeeds for a satisfied drive state");
++    CHECK(call(WAIT_STAT, 0x100u, 0, 0, 0) == SCE_KERNEL_ERROR_WAIT_TIMEOUT,
++          "unsupported drive state reports a timeout");
++    CHECK(call(ACTIVATE, 1, 0, 0, 0) == SCE_KERNEL_ERROR_ILLEGAL_ADDR,
++          "invalid activation name pointer is reported");
++}
++
+ static void test_sha1_vectors(void) {
+     /* FIPS 180-4 examples, so the hash itself is trusted before anything is
+      * built on it. */
+@@ -154,6 +193,42 @@ static void test_sysmem(void) {
+     CHECK(psp_sysmem_free() == before, "everything freed restores the heap");
+ }
+ 
++static void test_fpl(void) {
++    const uint32_t CREATE = 0xC07BB470u;
++    const uint32_t ALLOC = 0xD979E9BFu;
++    const uint32_t FREE = 0xF6414A71u;
++    const uint32_t DELETE = 0xED1410E0u;
++    const uint32_t name = 0x08802200u;
++    const uint32_t out = 0x08802220u;
++    const uint32_t timeout = 0x08802224u;
++    const char pool_name[] = "test-fpl";
++    psp_sysmem_reset();
++    for (uint32_t i = 0; i < sizeof pool_name; i++) psp_write8(name + i, (uint8_t)pool_name[i]);
++    psp_write32(timeout, 0);
++    uint32_t uid = call5(CREATE, name, 2, 0, 64, 2);
++    CHECK(uid >= 0x00020000u, "fixed pool created, got 0x%08X", uid);
++    CHECK(call(ALLOC, uid, out, timeout, 0) == 0, "first block allocated");
++    uint32_t first = psp_read32(out);
++    CHECK(first != 0, "first block has a guest address");
++    CHECK(call(ALLOC, uid, out, timeout, 0) == 0, "second block allocated");
++    uint32_t second = psp_read32(out);
++    CHECK(second != first, "fixed pool blocks are distinct");
++    CHECK(call(ALLOC, uid, out, timeout, 0) == SCE_KERNEL_ERROR_WAIT_TIMEOUT,
++          "exhausted pool does not return a fake block");
++    CHECK(call(FREE, uid, first, 0, 0) == 0, "allocated block is freed");
++    CHECK(call(ALLOC, uid, out, timeout, 0) == 0 && psp_read32(out) == first,
++          "freed block is reusable");
++    CHECK(call(FREE, uid, first + 4, 0, 0) == SCE_KERNEL_ERROR_ILLEGAL_MEMBLOCK,
++          "unaligned pool pointer is rejected");
++    CHECK(call(DELETE, uid, 0, 0, 0) == SCE_KERNEL_ERROR_ILLEGAL_MEMBLOCK,
++          "pool with outstanding blocks cannot be deleted");
++    CHECK(call(FREE, uid, first, 0, 0) == 0, "reused block is freed");
++    CHECK(call(FREE, uid, second, 0, 0) == 0, "second block is freed");
++    CHECK(call(DELETE, uid, 0, 0, 0) == 0, "empty pool is deleted");
++    CHECK(call(ALLOC, uid, out, timeout, 0) == SCE_KERNEL_ERROR_UNKNOWN_UID,
++          "deleted pool cannot be allocated from");
++}
++
+ static void test_semaphores(void) {
+     psp_threadman_reset();
+ 
+@@ -352,7 +427,10 @@ static void test_threads(void) {
+      * faithful alternative is a thread that never returns, and a run that
+      * stops with no evidence in it. */
+     call(DELAY, 1000, 0, 0, 0);
+-    CHECK(g_sleeper_stage == 2, "a sleep nothing wakes returns after its tick");
++    CHECK(call(WAITEND, sid, 0, 0, 0) == 0,
++          "the timed sleeper completes without an explicit wakeup");
++    CHECK(g_sleeper_stage == 2,
++          "a sleep with nothing to wake returns after its tick");
+ 
+     /* A wakeup is not lost when it arrives before the sleep: a producer that
+      * wakes a worker it has not started waiting yet must not have to guess. */
+@@ -896,6 +974,9 @@ int main(void) {
+ 
+     test_sha1_vectors();
+     test_nids_match_names();
++    test_sysclock_2_usec();
++    test_umd();
++    test_fpl();
+     test_sysmem();
+     test_semaphores();
+     test_event_flags();
+diff --git a/tests/test_io_open.c b/tests/test_io_open.c
+index 70d1e3b..076ed50 100644
+--- a/tests/test_io_open.c
++++ b/tests/test_io_open.c
+@@ -7,13 +7,16 @@ static int failures;
+ #define CHECK(c, message) do { if (!(c)) { \
+     printf("FAIL line %d: %s\n", __LINE__, message); failures++; } } while (0)
+ 
+-static uint32_t open_guest(uint32_t path) {
++static uint32_t open_guest_flags(uint32_t path, uint32_t flags) {
+     psp_cpu.r[PSP_REG_A0] = path;
+-    psp_cpu.r[PSP_REG_A1] = 1;  /* PSP_O_RDONLY */
++    psp_cpu.r[PSP_REG_A1] = flags;
+     psp_cpu.r[PSP_REG_A2] = 0;
+     psp_hle_call(0x109F50BCu);
+     return psp_cpu.r[PSP_REG_V0];
+ }
++static uint32_t open_guest(uint32_t path) {
++    return open_guest_flags(path, 1);  /* PSP_O_RDONLY */
++}
+ static void close_guest(uint32_t fd) {
+     if ((int32_t)fd < 3) return;
+     psp_cpu.r[PSP_REG_A0] = fd;
+@@ -31,6 +34,108 @@ int main(void) {
+     uint32_t fd = open_guest(PATH);
+     CHECK((int32_t)fd >= 3, "the fixture file opens");
+     close_guest(fd);
++    char direct_root[1024];
++    snprintf(direct_root, sizeof direct_root, "%s/disc", PSP_TEST_IO_ROOT);
++    psp_io_set_umd_root(direct_root);
++    const char umd_root[] = "umd0:";
++    CHECK(psp_mem_write_block(PATH, umd_root, sizeof umd_root) == 0,
++          "prepare UMD root path");
++    uint32_t root_fd = open_guest(PATH);
++    CHECK((int32_t)root_fd >= 3, "UMD device root opens as a directory handle");
++    psp_cpu.r[PSP_REG_A0] = root_fd;
++    psp_cpu.r[PSP_REG_A1] = PATH;
++    psp_cpu.r[PSP_REG_A2] = 1;
++    psp_hle_call(0x6A638D83u);
++    CHECK(psp_cpu.r[PSP_REG_V0] == 0x80010015u,
++          "reading a UMD root handle reports EISDIR");
++    close_guest(root_fd);
++    char image_path[1024];
++    snprintf(image_path, sizeof image_path, "%s/disc/blocks.bin", PSP_TEST_IO_ROOT);
++    FILE *image = fopen(image_path, "wb");
++    CHECK(image != NULL, "create synthetic raw UMD image");
++    if (image) {
++        unsigned char block[2048];
++        memset(block, 'A', sizeof block); fwrite(block, 1, sizeof block, image);
++        memset(block, 'B', sizeof block); fwrite(block, 1, sizeof block, image);
++        fclose(image);
++    }
++    psp_io_set_umd_image(image_path);
++    root_fd = open_guest(PATH);
++    CHECK((int32_t)root_fd >= 3, "raw UMD image opens as a device handle");
++    psp_cpu.r[PSP_REG_A0] = root_fd;
++    psp_cpu.r[PSP_REG_A1] = 1;
++    psp_cpu.r[PSP_REG_A2] = 0;
++    psp_hle_call(0x68963324u);
++    CHECK(psp_cpu.r[PSP_REG_V0] == 1, "32-bit raw UMD seek result is in sectors");
++    psp_cpu.r[PSP_REG_A0] = root_fd;
++    psp_cpu.r[PSP_REG_A1] = PATH + 128;
++    psp_cpu.r[PSP_REG_A2] = 1;
++    psp_hle_call(0x6A638D83u);
++    CHECK(psp_cpu.r[PSP_REG_V0] == 1, "raw UMD read count is in sectors");
++    CHECK(psp_read8(PATH + 128) == 'B' && psp_read8(PATH + 128 + 2047) == 'B',
++          "one raw UMD sector fills 2048 guest bytes");
++    psp_cpu.r[PSP_REG_A0] = root_fd;
++    psp_cpu.r[PSP_REG_A1] = (uint32_t)-1;
++    psp_cpu.r[PSP_REG_A2] = 1;
++    psp_hle_call(0x68963324u);
++    CHECK(psp_cpu.r[PSP_REG_V0] == 1, "32-bit SEEK_CUR returns sector position");
++    psp_cpu.r[PSP_REG_A0] = root_fd;
++    psp_cpu.r[PSP_REG_A1] = PATH + 160;
++    psp_cpu.r[PSP_REG_A2] = 1;
++    psp_hle_call(0x6A638D83u);
++    CHECK(psp_cpu.r[PSP_REG_V0] == 1 && psp_read8(PATH + 160) == 'B',
++          "32-bit SEEK_CUR selects the requested sector");
++    psp_cpu.r[PSP_REG_A0] = root_fd;
++    psp_cpu.r[PSP_REG_A1] = (uint32_t)-1;
++    psp_cpu.r[PSP_REG_A2] = 2;
++    psp_hle_call(0x68963324u);
++    CHECK(psp_cpu.r[PSP_REG_V0] == 1, "32-bit SEEK_END returns sector position");
++    psp_cpu.r[PSP_REG_A0] = root_fd;
++    psp_cpu.r[PSP_REG_A1] = PATH + 192;
++    psp_cpu.r[PSP_REG_A2] = 1;
++    psp_hle_call(0x6A638D83u);
++    CHECK(psp_cpu.r[PSP_REG_V0] == 1 && psp_read8(PATH + 192) == 'B',
++          "32-bit SEEK_END selects the requested sector");
++    psp_cpu.r[PSP_REG_A0] = root_fd;
++    psp_cpu.r[PSP_REG_A2] = 0;
++    psp_cpu.r[PSP_REG_A3] = 0;
++    psp_cpu.r[PSP_REG_T0] = 0;
++    psp_hle_call(0x27EB27B8u);
++    CHECK(psp_cpu.r[PSP_REG_V0] == 0, "64-bit raw UMD seek result is in sectors");
++    psp_cpu.r[PSP_REG_A0] = root_fd;
++    psp_cpu.r[PSP_REG_A1] = PATH + 256;
++    psp_cpu.r[PSP_REG_A2] = 1;
++    psp_hle_call(0x6A638D83u);
++    CHECK(psp_cpu.r[PSP_REG_V0] == 1 && psp_read8(PATH + 256) == 'A',
++          "64-bit sector seek selects the requested block");
++    psp_cpu.r[PSP_REG_A0] = root_fd;
++    psp_cpu.r[PSP_REG_A2] = 1;
++    psp_cpu.r[PSP_REG_A3] = 0;
++    psp_cpu.r[PSP_REG_T0] = 1;
++    psp_hle_call(0x27EB27B8u);
++    CHECK(psp_cpu.r[PSP_REG_V0] == 2, "64-bit SEEK_CUR returns sector position");
++    psp_cpu.r[PSP_REG_A0] = root_fd;
++    psp_cpu.r[PSP_REG_A2] = (uint32_t)-1;
++    psp_cpu.r[PSP_REG_A3] = (uint32_t)-1;
++    psp_cpu.r[PSP_REG_T0] = 2;
++    psp_hle_call(0x27EB27B8u);
++    CHECK(psp_cpu.r[PSP_REG_V0] == 1, "64-bit SEEK_END returns sector position");
++    psp_cpu.r[PSP_REG_A0] = root_fd;
++    psp_cpu.r[PSP_REG_A1] = PATH + 288;
++    psp_cpu.r[PSP_REG_A2] = 1;
++    psp_hle_call(0x6A638D83u);
++    CHECK(psp_cpu.r[PSP_REG_V0] == 1 && psp_read8(PATH + 288) == 'B',
++          "64-bit SEEK_END selects the requested sector");
++    close_guest(root_fd);
++    psp_io_set_umd_image(NULL);
++    const char umd_path[] = "umd0:/probe.txt";
++    CHECK(psp_mem_write_block(PATH, umd_path, sizeof umd_path) == 0,
++          "prepare direct UMD path");
++    fd = open_guest(PATH);
++    CHECK((int32_t)fd >= 3, "direct UMD root opens without a disc subdirectory");
++    close_guest(fd);
++    fd = open_guest_flags(PATH, 2);
++    CHECK(fd == 0x8001000Du, "UMD files reject write access");
+ 
+     /* On POSIX, fopen(root/disc/, "rb") succeeds. A missing root would hide
+      * the bug by returning ENOENT before the guest-path guard is exercised. */
+diff --git a/tests/test_io_stat.c b/tests/test_io_stat.c
+index dfdbb77..df2b7fc 100644
+--- a/tests/test_io_stat.c
++++ b/tests/test_io_stat.c
+@@ -5,6 +5,10 @@
+ #include <time.h>
+ #include <sys/stat.h>
+ 
++#ifdef _WIN32
++#include <windows.h>
++#undef OUT
++#endif
+ static int failures;
+ #define CHECK(c, message) do { if (!(c)) { \
+     printf("FAIL line %d: %s\n", __LINE__, message); failures++; } } while (0)
+@@ -61,6 +65,20 @@ static void large_file(void) {
+ }
+ #endif
+ 
++#ifdef _WIN32
++static int test_host_stat(const char *path, struct _stat64 *st) {
++    wchar_t wide_path[2048];
++    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1,
++                             wide_path, (int)(sizeof wide_path / sizeof wide_path[0])))
++        return -1;
++    return _wstat64(wide_path, st);
++}
++#else
++static int test_host_stat(const char *path, struct stat *st) {
++    return stat(path, st);
++}
++#endif
++
+ int main(int argc, char **argv) {
+     CHECK(psp_mem_init() == 0, "memory init");
+     if (failures) return 1;
+@@ -91,7 +109,8 @@ int main(int argc, char **argv) {
+     for (unsigned i = 64; i < 88; i++) CHECK(psp_read8(OUT + i) == 0, "no invented device-specific metadata");
+ #ifdef _WIN32
+     struct _stat64 st = {0};
+-    CHECK(_stat64(PSP_TEST_IO_ROOT "/disc/probe.txt", &st) == 0, "host stat");
++    CHECK(test_host_stat(PSP_TEST_IO_ROOT "/disc/probe.txt", &st) == 0,
++          "host stat");
+ #else
+     struct stat st = {0};
+     CHECK(stat(PSP_TEST_IO_ROOT "/disc/probe.txt", &st) == 0, "host stat");
+diff --git a/tests/test_module.c b/tests/test_module.c
+index 4bf2986..6c8c27c 100644
+--- a/tests/test_module.c
++++ b/tests/test_module.c
+@@ -85,6 +85,10 @@ int main(void) {
+     CHECK(strcmp(order, "abs") == 0, "constructors in order, then module_start: \"%s\"", order);
+     CHECK(start_gp == GP, "module_start runs with the module's gp: 0x%08X", start_gp);
+     CHECK(start_k0 && psp_read32(start_k0 + 4), "k0 points at a thread block with a reent pointer");
++    CHECK(psp_mem_map_module(PSP_RAM_BASE, 4096) == 0, "module within PSP RAM maps without a second allocation");
++    CHECK(psp_mem_ptr(PSP_RAM_BASE, 4) == psp_mem.ram, "module view aliases the PSP RAM backing");
++    psp_write32(PSP_RAM_BASE, 0x4D433344u);
++    CHECK(psp_mem.ram[0] == 0x44 && psp_mem.ram[1] == 0x33, "module writes update the shared guest RAM");
+ 
+     remove(path);
+     psp_mem_free();
+diff --git a/tests/test_scheduler.c b/tests/test_scheduler.c
+index ed463ac..f81d3df 100644
+--- a/tests/test_scheduler.c
++++ b/tests/test_scheduler.c
+@@ -24,6 +24,7 @@ static uint32_t create(uint32_t entry) {
+     return id;
+ }
+ static uint32_t sema, seen, worker_rc, reached, finished;
++static uint32_t context_ok[4];
+ static void worker(void) {
+     uint32_t token = psp_cpu.r[PSP_REG_A0];
+     REQUIRE(psp_cpu.r[PSP_REG_A1] == 0x12345678u);
+@@ -32,10 +33,30 @@ static void worker(void) {
+      * $gp-relative, and with 0 Pendemonium read its own code as data. */
+     REQUIRE(psp_cpu.r[PSP_REG_GP] == 0x08A0C870u);
+     psp_cpu.r[PSP_REG_S2] = token;
++    uint32_t slot = token - 1;
++    uint32_t saved_sp = psp_cpu.r[PSP_REG_SP];
++    psp_cpu.r[PSP_REG_RA] = 0xA0000000u | token;
++    psp_cpu.hi = 0xB0000000u | token;
++    psp_cpu.lo = 0xC0000000u | token;
++    psp_cpu.pc = 0xD0000000u | token;
++    psp_cpu.f[7] = 7.5f + (float)token;
++    psp_cpu.fcr31 = 0xE0000000u | token;
++    psp_cpu.v[91] = 91.25f + (float)token;
++    psp_cpu.vfpu_cc = 0xF0000000u | token;
+     reached++;
+     worker_rc = call("sceKernelWaitSema", sema, 1, 0, 0);
+     seen = psp_read32(0x08809000u);
+-    REQUIRE(psp_cpu.r[PSP_REG_S2] == token);
++    context_ok[slot] = psp_cpu.r[PSP_REG_S2] == token &&
++        psp_cpu.r[PSP_REG_SP] == saved_sp &&
++        psp_cpu.r[PSP_REG_GP] == 0x08A0C870u &&
++        psp_cpu.r[PSP_REG_RA] == (0xA0000000u | token) &&
++        psp_cpu.hi == (0xB0000000u | token) &&
++        psp_cpu.lo == (0xC0000000u | token) &&
++        psp_cpu.pc == (0xD0000000u | token) &&
++        psp_cpu.f[7] == 7.5f + (float)token &&
++        psp_cpu.fcr31 == (0xE0000000u | token) &&
++        psp_cpu.v[91] == 91.25f + (float)token &&
++        psp_cpu.vfpu_cc == (0xF0000000u | token);
+     finished++;
+     psp_cpu.r[PSP_REG_V0] = token;
+ }
+@@ -59,6 +80,7 @@ int main(void) {
+      * be reusable. Four workers share an empty semaphore each round. */
+     for (uint32_t round = 0; round < 80; round++) {
+         reached = finished = seen = 0;
++        for (uint32_t i = 0; i < 4; i++) context_ok[i] = 0;
+         psp_write32(0x08809000u, 0);
+         psp_cpu.r[PSP_REG_T0] = 0;
+         sema = call("sceKernelCreateSema", 0x08808000u, 0, 0, 4);
+@@ -88,6 +110,7 @@ int main(void) {
+         }
+ #if PSPRECOMP_REAL_THREADS
+         REQUIRE(worker_rc == 0 && seen == 0xC0FFEEu && finished == 4);
++        for (uint32_t i = 0; i < 4; i++) REQUIRE(context_ok[i]);
+ #endif
+         REQUIRE(call("sceKernelDeleteSema", sema, 0, 0, 0) == 0);
+         REQUIRE(psp_sysmem_free() == free_before);

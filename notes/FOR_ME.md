@@ -8,25 +8,29 @@
   - New global-`psp_cpu` build (`PSPRECOMP_REAL_THREADS=0`): `.text` 17,905,976 B (17.09 MiB), loaded static 19.09 MiB. This is a link/size result, not a run.
 - **Old 3DS (NOT verified):** no recomp build has been run on emulator or Old 3DS. The 96MB memprobe CIA crashed on your Old 3DS XL; Luma dump showed a data abort (write to 0) in HOME Menu process, not in memprobe. Do not treat 96MB as safe.
 
-## Memory probe CIAs (do this before any full recomp 3DS build)
+## Memory probe v2 (run this before any full recomp 3DS build)
 
-Built locally (small probes, not MC3 recomp). Each shows mode on screen and appends to `sdmc:/3ds/mc3-3ds/memprobe.log`.
+**Why v2:** the old probe you ran was a stale build (only APP/SYS/BASE/Linear free, logged every frame). The stale artifacts were deleted and a clean v2 was rebuilt from current source.
 
-Files (local):
-- `build-memprobe/mc3-memprobe-64MB.cia` (UniqueId 0xF0C41, SystemMode 64MB) ? **control**
-- `build-memprobe/mc3-memprobe-80MB.cia` (UniqueId 0xF0C42, SystemMode 80MB)
-- `build-memprobe/mc3-memprobe-96MB.cia` (UniqueId 0xF0C43, SystemMode 96MB) ? **known risky on your setup**
+Current v2 build (local, confirmed strings inside binary):
+- File: `build-memprobe/mc3-memprobe-v2-5d7dce3.3dsx` (built 2026-12-11T00:16:46+01:00, commit `5d7dce3` source base; built with `-O0` so report strings remain visible)
+- Screen/log shows build ID + build time, `osGetMemRegionSize(APP)`, `osGetMemRegionUsed/Free(APP)`, `envGetHeapSize()`, `envGetLinearHeapSize()`, `linearSpaceFree()`, `APT_GetAppCpuTimeLimit()` (runtime), and largest real `malloc()` block probe.
+- Logs **once** to `sdmc:/3ds/mc3-3ds/memprobe-v2.log` (overwrites old file). No per-frame logging.
 
-Test order (stop if one crashes/hangs):
-1. **64MB first (control).** Install/run. Confirm it shows `Mode: 64MB`, note APP/SYS/BASE/Linear free numbers, press START to exit cleanly. Copy `sdmc:/3ds/mc3-3ds/memprobe.log`.
-2. **80MB second.** Only if 64MB exits cleanly. Same checks; confirm mode says 80MB and report free-memory numbers.
-3. **96MB last (optional/risky).** Only if 80MB is clean and you want to re-test. You already saw a crash with an earlier 96MB probe; if it crashes again, stop and report Luma crash dump process/address + whether `memprobe.log` got a `mode=96MB` line.
+SD path (exact):
+- Copy `build-memprobe/mc3-memprobe-v2-5d7dce3.3dsx` to `sdmc:/3ds/mc3-memprobe-v2-5d7dce3.3dsx` (or any 3dsx location you prefer) and launch via Homebrew Launcher.
+
+Test order (budget for 64MB until you report measurements):
+1. **64MB/control first:** launch the v2 `.3dsx` under normal 64MB/homebrew conditions. Confirm the screen shows `MC3 memprobe v2 (NEW BUILD)` and the build ID/time. Write down APP size/free, env heap, linear heap, APT CPU time limit, max malloc.
+2. If you can test an 80MB-capable launcher setting/profile, run the same v2 `.3dsx` there second and report the same numbers. (No 96MB test.)
+3. Copy back `sdmc:/3ds/mc3-3ds/memprobe-v2.log`.
+
+No forwarder/packaging work until you report these numbers.
 
 Report back:
-- Which modes booted/exited cleanly.
-- The on-screen APP free bytes/KB/MB for each mode.
-- Whether `memprobe.log` exists and its contents.
-- If crash: photo/screenshot of Luma dump, including process name and fault address.
+- Photo/screenshot of the v2 screen (must show build ID/time).
+- `memprobe-v2.log` contents.
+- Which launch mode gave which APP size / APT limit / max malloc.
 
 ## Why full recomp is not ready for 3DS yet
 
